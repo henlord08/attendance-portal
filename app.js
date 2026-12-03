@@ -92,7 +92,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (response.status === 409) { // Status 409 (Conflict/Duplicate)
                 alert(data.message); // Show the duplicate message from the server in a pop-up
             } else {
-                throw new Error(data.message || 'Already done submitted attendance.');
+                throw new Error(data.message || 'This portal is not yet open to accept attendance.');
             }
 
         } catch (error) {
