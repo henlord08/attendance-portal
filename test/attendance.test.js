@@ -7,6 +7,10 @@ const { createDemoStore } = require('../lib/demo-store');
 const fixtureAdmin = 'fixture-admin-token';
 const fixtureStaff = 'fixture-staff-token';
 
+function adminRequest(request) {
+    return (path, method = 'GET', body) => request(`/api/admin${path}`, { method, body, token: fixtureAdmin });
+}
+
 async function startApp(context, options = {}) {
     const store = createDemoStore({ now: () => new Date('2026-12-03T01:00:00Z') });
     const app = createApp({
@@ -39,8 +43,15 @@ test('protects admin reads and writes and serves files only from the public dire
         ['/api/admin/events', 'POST'],
         ['/api/admin/events/demo-staff-assembly/close', 'POST'],
         ['/api/admin/events/legacy/attendance', 'GET'],
+        ['/api/admin/events/demo-staff-assembly/attendance', 'POST'],
+        ['/api/admin/events/demo-staff-assembly/attendance/000101', 'PATCH'],
+        ['/api/admin/events/demo-staff-assembly/attendance/000101', 'DELETE'],
         ['/api/admin/events/legacy/export', 'GET'],
         ['/api/admin/staff', 'GET'],
+        ['/api/admin/staff', 'POST'],
+        ['/api/admin/staff/000101', 'PATCH'],
+        ['/api/admin/staff/000101', 'DELETE'],
+        ['/api/admin/staff/000101/restore', 'POST'],
         ['/api/admin/staff/preview', 'POST'],
         ['/api/admin/staff/import', 'POST'],
     ];
@@ -80,6 +91,83 @@ test('requires a name query and returns branch matches without employee IDs', as
         assert.notEqual(match.staffKey, '000101');
         assert.notEqual(match.staffKey, '000104');
     }
+});
+
+test('manages manual check-ins with duplicate and stale-edit protection, including archived records', async context => {
+    const admin = adminRequest(await startApp(context));
+    const path = '/events/demo-staff-assembly/attendance';
+    const input = {
+        employeeId: '000101', staffName: 'Alex Rivera', branch: 'Main Office', division: 'Member Relations',
+        timestamp: '2026-12-03T15:15:40+08:00',
+    };
+    const results = await Promise.all([admin(path, 'POST', input), admin(path, 'POST', input)]);
+    assert.deepEqual(results.map(response => response.status).sort(), [201, 409]);
+    const { record } = await results.find(response => response.status === 201).json();
+    assert.equal(record.timestamp, '2026-12-03T07:15:40.000Z');
+    const recordPath = `${path}/${record.id}`;
+    const edit = await admin(recordPath, 'PATCH', { ...input, employeeId: '', division: 'Training', revision: record.revision });
+    assert.equal(edit.status, 200);
+    const updated = (await edit.json()).record;
+    assert.equal(updated.division, 'Training');
+    assert.equal(updated.employeeId, '000101');
+    assert.equal((await admin(recordPath, 'DELETE', { revision: record.revision })).status, 409);
+    const moved = await admin(recordPath, 'PATCH', { ...input, employeeId: '000104', branch: 'North Branch', revision: updated.revision });
+    assert.equal(moved.status, 200);
+    const movedRecord = (await moved.json()).record;
+    assert.equal(movedRecord.employeeId, '000104');
+    assert.equal((await (await admin(path)).json()).records.length, 1);
+    assert.match(await (await admin('/events/demo-staff-assembly/export')).text(), /North Branch/);
+    assert.equal((await admin(`${path}/${movedRecord.id}`, 'DELETE', { revision: movedRecord.revision })).status, 204);
+    assert.deepEqual((await (await admin(path)).json()).records, []);
+
+    const legacyPath = '/events/legacy/attendance';
+    assert.equal((await admin(legacyPath, 'POST', input)).status, 409);
+    const [legacy] = (await (await admin(legacyPath)).json()).records;
+    const legacyEdit = await admin(`${legacyPath}/${legacy.id}`, 'PATCH', {
+        ...legacy, employeeId: '', staffName: 'Corrected archive name',
+    });
+    assert.equal(legacyEdit.status, 200);
+    const corrected = (await legacyEdit.json()).record;
+    assert.equal(corrected.staffName, 'Corrected archive name');
+    assert.equal((await admin(`${legacyPath}/${legacy.id}`, 'DELETE', { revision: corrected.revision })).status, 204);
+});
+
+test('manages staff without losing history or reactivating removed staff on import', async context => {
+    const request = await startApp(context);
+    const admin = adminRequest(request);
+    const { event } = await (await request('/api/event')).json();
+    const search = async query => (await (await request('/api/staff/search', {
+        method: 'POST', body: { eventId: event.id, query },
+    })).json()).matches;
+    const input = { staffName: 'Rene Sample', division: 'Training', branch: 'Main Office', position: '' };
+    const response = await admin('/staff', 'POST', input);
+    assert.equal(response.status, 201);
+    const { staff } = await response.json();
+    const path = `/staff/${staff.employeeId}`;
+    assert.equal((await admin('/staff', 'POST', input)).status, 409);
+    const [match] = await search('Rene Sample');
+    assert.equal(match.division, 'Training');
+    assert.equal((await request('/api/attend', { method: 'POST', body: { eventId: event.id, staffKey: match.staffKey } })).status, 201);
+
+    const edited = await admin(path, 'PATCH', { ...input, division: 'Programs', revision: staff.revision });
+    assert.equal(edited.status, 200);
+    const latest = (await edited.json()).staff;
+    assert.equal((await admin(path, 'DELETE', { revision: staff.revision })).status, 409);
+    assert.equal((await admin(path, 'DELETE', { revision: latest.revision })).status, 204);
+    assert.deepEqual(await search('Rene Sample'), []);
+    const [snapshot] = (await (await admin(`/events/${event.id}/attendance`)).json()).records;
+    assert.equal(snapshot.division, 'Training');
+
+    const csv = `employee_id,staff_name,division,branch\n${staff.employeeId},Rene Sample,Programs,New Branch`;
+    const preview = await (await admin('/staff/preview', 'POST', { csv })).json();
+    assert.equal(preview.summary.update, 1);
+    assert.equal((await admin('/staff/import', 'POST', { csv, revision: preview.revision })).status, 200);
+    assert.deepEqual(await search('Rene Sample'), []);
+    const archived = (await (await admin('/staff')).json()).staff.find(row => row.employeeId === staff.employeeId);
+    assert.equal(archived.branch, 'New Branch');
+    assert.equal(archived.active, false);
+    assert.equal((await admin(`${path}/restore`, 'POST', { revision: archived.revision })).status, 200);
+    assert.equal((await search('Rene Sample'))[0].branch, 'New Branch');
 });
 
 test('accepts one attendance per person per event, preserves history, and rejects stale selections', async context => {
