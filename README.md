@@ -33,7 +33,7 @@ NO.,Last Name,First Name,DIVISION
 1,Employee,Sample,Member Services
 ```
 
-The `NO.` column is optional list numbering. A file supports up to 350 rows with names. The preview matches staff by name and uses division or branch to distinguish staff who share a name. Resolve repeated or incomplete rows before applying the update. Staff absent from the imported file stay in the directory. Attendance history keeps the name and organizational details captured at check-in.
+The `NO.` column is optional list numbering. When it contains numbered entries, the import uses those rows. A file supports up to 350 staff records. The preview matches staff by name and uses division or branch to distinguish staff who share a name. Resolve repeated or incomplete rows before applying the update. Staff absent from the imported file stay in the directory. Attendance history keeps the name and organizational details captured at check-in.
 
 ## Firebase and Render setup
 

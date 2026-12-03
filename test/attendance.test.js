@@ -170,6 +170,24 @@ test('manages staff without losing history or reactivating removed staff on impo
     assert.equal((await search('Rene Sample'))[0].branch, 'New Branch');
 });
 
+test('numbered HR imports omit unnumbered reference rows', async context => {
+    const admin = adminRequest(await startApp(context));
+    const csv = 'NO.,Last Name,First Name,DIVISION\n1,Sample,Lea,Training\n2,Sample,Rene,Operations\n,Reference,Only,Board';
+    const result = await admin('/staff/preview', 'POST', { csv });
+    assert.equal(result.status, 200);
+    const preview = await result.json();
+    assert.equal(preview.summary.add, 2);
+    assert.deepEqual(preview.rows.map(row => row.staffName), ['Sample, Lea', 'Sample, Rene']);
+    assert.equal((await admin('/staff/import', 'POST', { csv, revision: preview.revision })).status, 200);
+    const { staff } = await (await admin('/staff')).json();
+    assert.ok(staff.some(person => person.staffName === 'Sample, Lea'));
+    assert.ok(!staff.some(person => person.staffName === 'Reference, Only'));
+
+    const unnumbered = 'NO.,Last Name,First Name,DIVISION\n,Sample,Other,Training';
+    const noNumbers = await (await admin('/staff/preview', 'POST', { csv: unnumbered })).json();
+    assert.equal(noNumbers.summary.add, 1);
+});
+
 test('accepts one attendance per person per event, preserves history, and rejects stale selections', async context => {
     const request = await startApp(context);
     const admin = (path, options) => request(path, { ...options, token: fixtureAdmin });

@@ -319,6 +319,7 @@ input[type="file"]::file-selector-button {
 }
 .field { display: grid; gap: .36rem; min-width: 0; }
 .records-toolbar .field { flex: 1 1 11rem; }
+.records-toolbar .staff-status-filter { flex: 0 1 10rem; }
 .toolbar-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
 .records-summary { padding: 0 1.15rem .65rem; color: var(--muted); font-size: .825rem; line-height: 1.45; }
 .records-summary:empty { display: none; }

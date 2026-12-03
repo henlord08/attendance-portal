@@ -185,7 +185,7 @@
                     </div>
                     <div class="surface list-surface import-surface">
                         <h3>Import employee roster</h3>
-                        <p class="muted" id="csv-description">Upload the HR employee masterlist CSV with Last Name, First Name and DIVISION columns. Review the names and divisions before applying the update.</p>
+                        <p class="muted" id="csv-description">Upload the HR employee masterlist CSV with Last Name, First Name and DIVISION columns. If the file uses a NO. column with numbers, only numbered rows are included.</p>
                         <form id="import-form" class="import-form">
                             <div class="field">
                                 <label for="roster-csv">HR roster file</label>
@@ -210,6 +210,13 @@
                             <div class="field">
                                 <label for="staff-search">Find an employee</label>
                                 <input id="staff-search" type="search" placeholder="Name, division or branch" autocomplete="off">
+                            </div>
+                            <div class="field staff-status-filter">
+                                <label for="staff-status-filter">Roster status</label>
+                                <select id="staff-status-filter">
+                                    <option value="active">Active staff</option>
+                                    <option value="removed">Removed staff</option>
+                                </select>
                             </div>
                             <button type="button" class="button button-outline" id="refresh-staff">Refresh</button>
                         </div>
