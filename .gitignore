@@ -1,2 +1,5 @@
 node_modules
 service-account-key.json
+staff.csv
+.env
+.env.*

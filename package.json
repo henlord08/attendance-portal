@@ -1,10 +1,12 @@
 {
   "name": "attendance",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "BansalanCoop staff event attendance",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js",
+    "test": "node --test",
+    "admin:role": "node scripts/admin-role.js"
   },
   "keywords": [],
   "author": "",
