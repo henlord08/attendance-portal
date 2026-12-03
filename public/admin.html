@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#18235a">
+    <title>Attendance Admin | BansalanCoop</title>
+    <link rel="stylesheet" href="/admin.css">
+    <script type="module" src="/admin.js"></script>
+</head>
+<body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a href="/" class="brand" aria-label="BansalanCoop staff attendance">
+                <img src="/logo.png" alt="BansalanCoop" width="166" height="46">
+            </a>
+            <div class="header-actions">
+                <a class="header-link" href="/">Staff check-in <span aria-hidden="true">↗</span></a>
+                <div class="session" id="session" hidden>
+                    <span id="account-email" class="account-email"></span>
+                    <button class="button button-outline button-small" type="button" id="sign-out">Sign out</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+        <section class="auth-layout" id="sign-in-view" aria-labelledby="sign-in-title">
+            <div class="auth-intro">
+                <span class="section-kicker">BANSALANCOOP</span>
+                <h1 id="sign-in-title">Attendance<br>administration</h1>
+                <p>Manage staff check-in, event attendance and the employee roster.</p>
+            </div>
+            <form id="sign-in-form" class="surface auth-form">
+                <h2>Admin sign in</h2>
+                <p class="muted">Use your authorized BansalanCoop account.</p>
+                <p id="demo-note" class="notice notice-info" hidden></p>
+                <label for="email">Email address</label>
+                <input id="email" name="email" type="email" autocomplete="username" required>
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" required>
+                <button class="button button-primary" id="submit-sign-in" disabled>Sign in</button>
+                <p class="notice notice-info" role="status" id="auth-status">Connecting to sign-in…</p>
+            </form>
+        </section>
+
+        <div class="workspace" id="workspace" hidden>
+            <header class="workspace-intro">
+                <div>
+                    <h1>Attendance admin</h1>
+                    <p>Manage event check-in and records in one place.</p>
+                </div>
+            </header>
+            <nav class="workspace-nav" aria-label="Attendance admin">
+                <button class="nav-button" type="button" data-view="events" aria-current="page">
+                    <span class="nav-icon nav-icon-events" aria-hidden="true"></span>Events
+                </button>
+                <button class="nav-button" type="button" data-view="attendance">
+                    <span class="nav-icon nav-icon-attendance" aria-hidden="true"></span>Attendance
+                </button>
+                <button class="nav-button" type="button" data-view="staff">
+                    <span class="nav-icon nav-icon-staff" aria-hidden="true"></span>Staff
+                </button>
+            </nav>
+            <div class="workspace-content">
+                <p class="notice" role="status" id="workspace-status" hidden></p>
+
+                <section id="events-view" aria-labelledby="events-title">
+                    <div class="section-heading">
+                        <div>
+                            <h2 id="events-title" tabindex="-1">Events</h2>
+                            <p class="muted">Open check-in for the next event or review a previous event.</p>
+                        </div>
+                        <button class="button button-primary" id="show-event-form" type="button"><span aria-hidden="true">＋</span> New event</button>
+                    </div>
+                    <div id="active-event" class="event-spotlight">
+                        <p class="spotlight-label" id="active-event-state">STAFF CHECK-IN</p>
+                        <h3 id="active-event-title">Loading events…</h3>
+                        <p id="active-event-details"></p>
+                        <div class="spotlight-actions">
+                            <button class="button button-on-dark" id="view-active-report" type="button" hidden>View attendance</button>
+                            <button class="button button-outline-on-dark" id="close-active-event" type="button" hidden>Close &amp; archive</button>
+                        </div>
+                    </div>
+
+                    <div class="surface list-surface">
+                        <div class="list-heading">
+                            <h3>Event list</h3>
+                            <button type="button" class="button button-outline button-small" id="refresh-events">Refresh</button>
+                        </div>
+                        <div class="records-table">
+                            <table role="table">
+                                <caption class="visually-hidden">Events and their check-in status</caption>
+                                <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Event</th><th scope="col" role="columnheader">Date</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Actions</th></tr></thead>
+                                <tbody role="rowgroup" id="event-rows"></tbody>
+                            </table>
+                        </div>
+                        <p class="empty-state" id="events-empty">Loading events…</p>
+                    </div>
+                </section>
+
+                <section id="attendance-view" aria-labelledby="attendance-title" hidden>
+                    <div class="section-heading">
+                        <div>
+                            <h2 id="attendance-title" tabindex="-1">Attendance</h2>
+                            <p class="muted">Review check-ins by event and download records. Times are shown in Philippine time.</p>
+                        </div>
+                    </div>
+                    <div class="surface list-surface">
+                        <div class="records-toolbar">
+                            <div class="field">
+                                <label for="report-event">Event</label>
+                                <select id="report-event"></select>
+                            </div>
+                            <div class="field">
+                                <label for="report-search">Find a check-in</label>
+                                <input id="report-search" type="search" placeholder="Name or division" autocomplete="off">
+                            </div>
+                            <div class="toolbar-actions">
+                                <button type="button" class="button button-outline" id="refresh-report" disabled>Refresh</button>
+                                <button type="button" class="button button-primary" id="export-report" disabled>Download CSV</button>
+                            </div>
+                        </div>
+                        <p class="records-summary" id="report-summary" role="status"></p>
+                        <div class="records-table">
+                            <table role="table">
+                                <caption class="visually-hidden">Attendance records for the selected event</caption>
+                                <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Check-in time</th></tr></thead>
+                                <tbody role="rowgroup" id="report-rows"></tbody>
+                            </table>
+                        </div>
+                        <p class="empty-state" id="report-empty">Choose an event to see its attendance.</p>
+                    </div>
+                </section>
+
+                <section id="staff-view" aria-labelledby="staff-title" hidden>
+                    <div class="section-heading">
+                        <div>
+                            <h2 id="staff-title" tabindex="-1">Staff roster</h2>
+                            <p class="muted">Review the directory and preview updates from HR before applying them.</p>
+                        </div>
+                    </div>
+                    <div class="surface list-surface import-surface">
+                        <h3>Import employee roster</h3>
+                        <p class="muted" id="csv-description">Upload the HR employee masterlist CSV with Last Name, First Name and DIVISION columns. Review the names and divisions before applying the update.</p>
+                        <form id="import-form" class="import-form">
+                            <div class="field">
+                                <label for="roster-csv">HR roster file</label>
+                                <input id="roster-csv" aria-describedby="csv-description" type="file" accept=".csv,text/csv" required>
+                            </div>
+                            <button type="submit" class="button button-outline" id="preview-import">Preview import</button>
+                        </form>
+                        <section class="import-review" id="import-review" aria-labelledby="import-review-title" hidden>
+                            <div class="list-heading">
+                                <div>
+                                    <h4 id="import-review-title">Import preview</h4>
+                                    <p class="muted" id="import-summary"></p>
+                                </div>
+                                <button type="button" class="button button-primary" id="apply-import" disabled>Apply roster update</button>
+                            </div>
+                            <ul class="issue-list" id="import-issues" hidden></ul>
+                        </section>
+                    </div>
+
+                    <div class="surface list-surface" id="staff-list">
+                        <div class="records-toolbar">
+                            <div class="field">
+                                <label for="staff-search">Find an employee</label>
+                                <input id="staff-search" type="search" placeholder="Name or division" autocomplete="off">
+                            </div>
+                            <button type="button" class="button button-outline" id="refresh-staff">Refresh</button>
+                        </div>
+                        <p class="records-summary" role="status" id="staff-summary"></p>
+                        <div class="records-table">
+                            <table role="table">
+                                <caption class="visually-hidden">Employee roster</caption>
+                                <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Status</th></tr></thead>
+                                <tbody role="rowgroup" id="staff-rows"></tbody>
+                            </table>
+                        </div>
+                        <p class="empty-state" id="staff-empty">Loading roster…</p>
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <dialog id="event-dialog" aria-labelledby="event-dialog-title">
+            <form id="event-form" class="dialog-content">
+                <div class="dialog-heading">
+                    <div>
+                        <h2 id="event-dialog-title">New event</h2>
+                        <p class="muted">Save the event so you can open check-in when it starts.</p>
+                    </div>
+                    <button type="button" class="icon-button" data-close="event-dialog" aria-label="Close event form">×</button>
+                </div>
+                <div class="field">
+                    <label for="event-name">Event name</label>
+                    <input name="name" id="event-name" maxlength="120" autocomplete="off" required>
+                </div>
+                <div class="field">
+                    <label for="event-date">Event date</label>
+                    <input name="date" id="event-date" type="date" required>
+                </div>
+                <div class="field">
+                    <label for="event-venue">Venue <span class="optional">(optional)</span></label>
+                    <input name="venue" id="event-venue" maxlength="160" autocomplete="off">
+                </div>
+                <p class="notice" role="status" id="event-form-status" hidden></p>
+                <div class="dialog-actions">
+                    <button type="button" class="button button-outline" data-close="event-dialog">Cancel</button>
+                    <button type="submit" class="button button-primary" id="save-event">Create event</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-details">
+            <form class="dialog-content" id="confirm-form">
+                <div class="dialog-heading">
+                    <div>
+                        <h2 id="confirm-title"></h2>
+                        <p class="muted" id="confirm-details"></p>
+                    </div>
+                    <button type="button" class="icon-button" data-close="confirm-dialog" aria-label="Close confirmation">×</button>
+                </div>
+                <p class="notice" role="status" id="confirm-status" hidden></p>
+                <div class="dialog-actions">
+                    <button type="button" class="button button-outline" data-close="confirm-dialog" autofocus>Cancel</button>
+                    <button type="submit" class="button button-primary" id="confirm-action"></button>
+                </div>
+            </form>
+        </dialog>
+    </main>
+</body>
+</html>

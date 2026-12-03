@@ -1,101 +1,251 @@
+const path = require('node:path');
+const { createCipheriv, createDecipheriv, createHash, randomBytes } = require('node:crypto');
 const express = require('express');
-const admin = require('firebase-admin');
+const { AppError } = require('./lib/errors');
+const { EMPLOYEE_ID, parseStaffCsv, reviewStaffRows, attendanceCsv } = require('./lib/roster-csv');
 
-// --- Firebase Initialization ---
-const serviceAccount = require('./service-account-key.json');
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount)
-});
-const db = admin.firestore();
-// -----------------------------
+const PUBLIC_DIRECTORY = path.join(__dirname, 'public');
+const EVENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const LEGACY_EVENT = {
+    id: 'legacy', name: 'Legacy attendance', location: '', startAt: null, status: 'archived',
+    createdAt: null, openedAt: null, closedAt: null
+};
 
-const app = express();
-const PORT = process.env.PORT || 3000;
+function textInput(value, maxLength) {
+    return typeof value === 'string' && value.length <= maxLength && !/[\r\n\0]/.test(value)
+        ? value.trim()
+        : null;
+}
 
-app.use(express.static(__dirname)); 
-app.use(express.json());
+function validEventDate(value) {
+    if (value === null) return true;
+    if (typeof value !== 'string') return false;
+    const pattern = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+    const [, date] = pattern.exec(value) || [];
+    if (!date || date.startsWith('0000') || !Number.isFinite(Date.parse(value))) return false;
+    return new Date(date + 'T00:00:00Z').toISOString().slice(0, 10) === date;
+}
 
-// API to get staff list (remains the same)
-app.get('/api/staff', async (req, res) => {
-    const staffCollection = await db.collection('staff').get();
-    const staffList = staffCollection.docs.map(doc => doc.data());
-    res.json(staffList);
-});
+function parseEvent(input) {
+    const name = textInput(input?.name, 120);
+    const location = textInput(input?.location ?? '', 160);
+    const startAt = input?.startAt === '' ? null : (input?.startAt ?? null);
+    if (!name || location === null || !validEventDate(startAt)) {
+        throw new AppError(400, 'INVALID_INPUT', 'Enter an event name and check the location and date.');
+    }
+    return { name, location, startAt };
+}
 
-// --- UPDATED AND COMBINED: This single endpoint now handles checking and submitting ---
-app.post('/api/attend', async (req, res) => {
-    try {
-        // EXTRACT THE NEW BRANCH VARIABLE
-        const { staff_id, staff_name, branch } = req.body;
+function staffSelection(secret) {
+    const key = secret ? createHash('sha256').update(secret).digest() : randomBytes(32);
+    const eventData = (eventId) => Buffer.from('attendance-selection:' + eventId);
 
-        // Get the start and end of the current day based on the server's time
-        const now = new Date();
-        const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-        const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+    function create(eventId, employeeId) {
+        const iv = randomBytes(12);
+        const cipher = createCipheriv('aes-256-gcm', key, iv);
+        cipher.setAAD(eventData(eventId));
+        const encrypted = Buffer.concat([cipher.update(employeeId, 'utf8'), cipher.final()]);
+        return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+    }
 
-        // 1. First, CHECK if a record already exists for this staff_id today
-        const snapshot = await db.collection('attendance')
-            .where('staff_id', '==', staff_id)
-            .where('timestamp', '>=', startOfDay)
-            .where('timestamp', '<=', endOfDay)
-            .limit(1)
-            .get();
+    function read(eventId, staffKey) {
+        try {
+            if (typeof staffKey !== 'string' || !/^[A-Za-z0-9_-]{39,160}$/.test(staffKey)) throw new Error();
+            const value = Buffer.from(staffKey, 'base64url');
+            const decipher = createDecipheriv('aes-256-gcm', key, value.subarray(0, 12));
+            decipher.setAAD(eventData(eventId));
+            decipher.setAuthTag(value.subarray(12, 28));
+            const employeeId = Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
+            if (!EMPLOYEE_ID.test(employeeId)) throw new Error();
+            return employeeId;
+        } catch {
+            throw new AppError(400, 'INVALID_SELECTION', 'Choose your name from the current search results and try again.');
+        }
+    }
 
-        // 2. If the snapshot is NOT empty, a record exists. Refuse the submission.
-        if (!snapshot.empty) {
-            // Send a "409 Conflict" error, which is the correct code for a duplicate.
-            return res.status(409).json({ message: `${staff_name} has already submitted attendance today.` });
+    return { create, read };
+}
+
+function validPublicEventId(eventId) {
+    return typeof eventId === 'string' && EVENT_ID.test(eventId) && eventId !== 'legacy';
+}
+
+function createApp({ store, verifyToken, firebaseConfig = null, demo = false, selectionSecret }) {
+    const app = express();
+    const selections = staffSelection(selectionSecret);
+    app.disable('x-powered-by');
+
+    app.use('/api', (req, res, next) => {
+        res.set('Cache-Control', 'no-store');
+        res.set('X-Content-Type-Options', 'nosniff');
+        next();
+    });
+    app.use('/api', express.json({ limit: '220kb' }));
+
+    app.get('/api/config', (req, res) => res.json({ firebase: firebaseConfig, demo }));
+    app.get('/api/event', async (req, res) => {
+        const event = await store.getActiveEvent();
+        res.json({ event });
+    });
+    app.post('/api/staff/search', async (req, res) => {
+        const { eventId, query } = req.body || {};
+        const name = textInput(query, 100);
+        if (!validPublicEventId(eventId) || !name || name.length < 2) {
+            throw new AppError(400, 'INVALID_INPUT', 'Enter at least two letters of your name for the current event.');
+        }
+        const staff = await store.searchStaff(eventId, name);
+        const matches = staff.slice(0, 8).map((record) => ({
+            staffKey: selections.create(eventId, record.sourceEmployeeId || record.employeeId),
+            staffName: record.staffName,
+            division: record.division || '',
+            branch: record.branch || '',
+            position: record.position || ''
+        }));
+        res.json({ matches });
+    });
+    app.post('/api/attend', async (req, res) => {
+        const { eventId, staffKey } = req.body || {};
+        if (!validPublicEventId(eventId)) {
+            throw new AppError(400, 'INVALID_INPUT', 'Open the current event and choose your name.');
+        }
+        const employeeId = selections.read(eventId, staffKey);
+        const record = await store.checkIn(eventId, employeeId);
+        const { status, timestamp, staffName, division = '', branch = '', position = '', eventName } = record;
+        res.status(status === 'recorded' ? 201 : 200).json({
+            status, timestamp, staffName, division, branch, position, eventName
+        });
+    });
+
+    const adminRoutes = express.Router();
+    app.use('/api/admin', adminRoutes);
+    adminRoutes.use(async (req, res, next) => {
+        const token = /^Bearer (\S+)$/i.exec(req.get('Authorization') || '')?.[1];
+        if (!token) throw new AppError(401, 'AUTH_REQUIRED', 'Sign in to continue.');
+
+        let identity;
+        if (demo && token === 'attendance-demo-admin') {
+            identity = { uid: 'local-demo', admin: true, name: 'Demo administrator', email: 'demo@example.invalid' };
+        } else {
+            try {
+                identity = await verifyToken(token);
+            } catch {
+                throw new AppError(401, 'AUTH_REQUIRED', 'Your session is invalid or has expired. Sign in again.');
+            }
         }
 
-        // 3. If the snapshot IS empty, proceed to create the new record.
-        const newRecord = {
-            staff_id: staff_id,
-            staff_name: staff_name,
-            branch: branch || 'N/A', // SAVE THE BRANCH TO THE DATABASE
-            timestamp: new Date()
-        };
-        await db.collection('attendance').add(newRecord);
-        
-        // Send a success message.
-        res.status(200).json({ message: 'Attendance recorded successfully!' });
+        if (!identity?.uid || identity.admin !== true) {
+            throw new AppError(403, 'ADMIN_REQUIRED', 'This account does not have attendance administrator access.');
+        }
+        req.admin = identity;
+        next();
+    });
 
-    } catch (error) {
-        console.error("Error in /api/attend:", error);
-        res.status(500).json({ message: 'This portal is not yet open to accept attendance.' });
+    adminRoutes.param('id', (req, res, next, value) => {
+        if (!EVENT_ID.test(value)) throw new AppError(404, 'EVENT_NOT_FOUND', 'This event could not be found.');
+        next();
+    });
+
+    adminRoutes.get('/session', (req, res) => {
+        res.json({ name: req.admin.name || req.admin.email || 'Administrator', email: req.admin.email || '' });
+    });
+    adminRoutes.get('/events', async (req, res) => {
+        const { events, activeEventId } = await store.listEvents();
+        res.json({ events: [...events, LEGACY_EVENT], activeEventId });
+    });
+    adminRoutes.post('/events', async (req, res) => {
+        const event = await store.createEvent(parseEvent(req.body), req.admin.uid);
+        res.status(201).json({ event });
+    });
+    for (const action of ['open', 'close']) {
+        adminRoutes.post('/events/:id/' + action, async (req, res) => {
+            if (req.params.id === LEGACY_EVENT.id) {
+                throw new AppError(409, 'EVENT_STATE', 'Legacy attendance is a read-only archive.');
+            }
+            const event = await store.changeEvent(req.params.id, action, req.admin.uid);
+            res.json({ event });
+        });
     }
-});
-
-// We no longer need the separate /api/check-attendance endpoint. It has been removed.
-
-// API to export records (UPDATED TO SORT BY BRANCH)
-app.get('/api/export', async (req, res) => {
-    const snapshot = await db.collection('attendance').orderBy('timestamp', 'desc').get();
-    
-    // Extract records into an array so we can sort them by branch
-    const records = [];
-    snapshot.forEach(doc => records.push(doc.data()));
-
-    // Sort alphabetically by branch
-    records.sort((a, b) => {
-        const branchA = a.branch || '';
-        const branchB = b.branch || '';
-        return branchA.localeCompare(branchB); 
+    adminRoutes.get('/events/:id/attendance', async (req, res) => {
+        const records = await store.listAttendance(req.params.id);
+        res.json({ records });
+    });
+    adminRoutes.get('/events/:id/export', async (req, res) => {
+        const records = await store.listAttendance(req.params.id);
+        res.attachment('attendance-' + req.params.id + '.csv');
+        res.set('Content-Type', 'text/csv; charset=utf-8');
+        res.send(attendanceCsv(records));
+    });
+    adminRoutes.get('/staff', async (req, res) => {
+        const staff = (await store.listStaff()).map(({ sourceEmployeeId, ...record }) => record);
+        res.json({ staff });
+    });
+    adminRoutes.post('/staff/preview', async (req, res) => {
+        const rows = await parseStaffCsv(req.body?.csv);
+        res.json(reviewStaffRows(rows, await store.listStaff()));
+    });
+    adminRoutes.post('/staff/import', async (req, res) => {
+        const parsed = await parseStaffCsv(req.body?.csv);
+        const { summary } = reviewStaffRows(parsed, []);
+        if (summary.invalid) {
+            throw new AppError(422, 'INVALID_CSV', 'Correct all invalid records before importing the file.');
+        }
+        const revision = req.body?.revision;
+        if (!/^[a-f0-9]{64}$/.test(typeof revision === 'string' ? revision : '')) {
+            throw new AppError(409, 'STAFF_CHANGED', 'Preview the CSV file before importing.');
+        }
+        const result = await store.importStaff(parsed, req.admin.uid, revision);
+        res.json({ summary: result });
     });
 
-    // Update CSV Header
-    let csvContent = 'branch,staff_id,staff_name,timestamp\n';
-    
-    // Build CSV Rows
-    records.forEach(record => {
-        const date = record.timestamp.toDate().toLocaleString('en-US', { timeZone: 'Asia/Manila' });
-        csvContent += `"${record.branch || 'N/A'}",${record.staff_id},"${record.staff_name}","${date}"\n`;
+    app.use('/api', (req, res) => res.status(404).json({ code: 'NOT_FOUND', message: 'This endpoint could not be found.' }));
+    app.get('/', (req, res) => res.sendFile('index.html', { root: PUBLIC_DIRECTORY }));
+    app.get('/admin', (req, res) => res.sendFile('admin.html', { root: PUBLIC_DIRECTORY }));
+    app.use(express.static(PUBLIC_DIRECTORY, { index: false, dotfiles: 'deny', redirect: false }));
+    app.use((error, req, res, next) => {
+        if (res.headersSent) return next(error);
+        if (error instanceof AppError) {
+            return res.status(error.status).json({ code: error.code, message: error.message });
+        }
+        if (error.type === 'entity.too.large') {
+            return res.status(413).json({ code: 'PAYLOAD_TOO_LARGE', message: 'The submission is too large.' });
+        }
+        if (error.type === 'entity.parse.failed') {
+            return res.status(400).json({ code: 'INVALID_INPUT', message: 'The submission could not be read.' });
+        }
+        // Keep staff data and credentials out of application logs.
+        console.error('Attendance request failed:', req.method, req.route?.path || 'unknown', String(error.code || error.name));
+        return res.status(500).json({ code: 'SERVER_ERROR', message: 'The service could not complete this request. Please try again.' });
     });
 
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="attendance_records.csv"');
-    res.status(200).send(csvContent);
-});
+    return app;
+}
 
-app.listen(PORT, () => {
-    console.log(`🚀 Server is running at http://localhost:${PORT}`);
-});
+function productionApp() {
+    const { getAuth } = require('firebase-admin/auth');
+    const { getFirestore } = require('firebase-admin/firestore');
+    const { initializeFirebase, getFirebaseWebConfig } = require('./lib/firebase');
+    const { createFirestoreStore } = require('./lib/firestore-store');
+
+    const firebase = initializeFirebase();
+    return createApp({
+        store: createFirestoreStore(getFirestore(firebase)),
+        verifyToken: (token) => getAuth(firebase).verifyIdToken(token, true),
+        firebaseConfig: getFirebaseWebConfig(firebase),
+        selectionSecret: process.env.ATTENDANCE_SELECTION_SECRET
+    });
+}
+
+if (require.main === module) {
+    const port = Number(process.env.PORT || 3000);
+    const demo = process.env.ATTENDANCE_DEMO === '1';
+    if (demo) {
+        const { createDemoStore } = require('./lib/demo-store');
+        createApp({ store: createDemoStore(), demo: true }).listen(port, '127.0.0.1', () => {
+            console.log('Attendance demo available at http://127.0.0.1:' + port);
+        });
+    } else {
+        productionApp().listen(port, () => console.log('Attendance server listening on port ' + port));
+    }
+}
+
+module.exports = { createApp };
