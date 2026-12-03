@@ -7,6 +7,8 @@ const dateDisplay = new Intl.DateTimeFormat('en-PH', {
 const timestampDisplay = new Intl.DateTimeFormat('en-PH', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: manilaTimezone,
 });
+const shareDisplay = new Intl.NumberFormat('en-PH', { style: 'percent', maximumFractionDigits: 1 });
+const groupingButtons = [...document.querySelectorAll('[data-attendance-group]')];
 const statusLabels = {
     draft: 'Draft',
     open: 'Check-in open',
@@ -32,6 +34,8 @@ let events = [];
 let activeEventId = null;
 let eventVersion = 0;
 let reportRecords = [];
+let loadedReportEventId = null;
+let reportGrouping = 'division';
 let reportVersion = 0;
 let staff = [];
 let staffVersion = 0;
@@ -100,6 +104,8 @@ function clearWorkspace() {
     staff = [];
     activeEventId = null;
     reportRecords = [];
+    loadedReportEventId = null;
+    reportGrouping = 'division';
     eventVersion += 1;
     reportVersion += 1;
     staffVersion += 1;
@@ -119,7 +125,8 @@ function clearWorkspace() {
     element('report-search').value = '';
     element('staff-search').value = '';
     element('event-form').reset();
-    for (const id of ['event-rows', 'report-rows', 'staff-rows', 'report-event']) {
+    element('attendance-overview').hidden = true;
+    for (const id of ['event-rows', 'report-rows', 'attendance-bars', 'staff-rows', 'report-event']) {
         element(id).replaceChildren();
     }
     for (const id of ['refresh-events', 'refresh-staff']) {
@@ -378,7 +385,7 @@ function staffDivision(record) {
 function matchingRows(rows, input) {
     const words = searchText(input.value.trim()).split(/[\s,]+/);
     return rows.filter((record) => {
-        const text = searchText([record.staffName, staffDivision(record)].join(' '));
+        const text = searchText([record.staffName, record.division, record.branch].join(' '));
         return words.every((word) => text.includes(word));
     });
 }
@@ -389,6 +396,64 @@ function recordsCount(filtered, total, singular, plural) {
     return filtered === total ? totalLabel : `Showing ${filtered.toLocaleString()} of ${totalLabel}`;
 }
 
+function attendanceGroups(records, field) {
+    const named = new Map();
+    let missing = 0;
+    for (const record of records) {
+        const label = String(record[field] ?? '').trim().replace(/\s+/g, ' ');
+        if (!label) {
+            missing += 1;
+            continue;
+        }
+        const key = label.normalize('NFKC').toLocaleLowerCase('en-PH');
+        const group = named.get(key);
+        if (group) group.count += 1;
+        else named.set(key, { label, count: 1 });
+    }
+    const rows = [...named.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'en-PH'));
+    if (missing) rows.push({ label: `No ${field} recorded`, count: missing });
+    return { rows, represented: named.size };
+}
+
+function renderAttendanceOverview() {
+    const total = reportRecords.length;
+    const divisions = attendanceGroups(reportRecords, 'division');
+    const branches = attendanceGroups(reportRecords, 'branch');
+    const breakdown = reportGrouping === 'division' ? divisions : branches;
+
+    element('attendance-total').textContent = total.toLocaleString('en-PH');
+    element('attendance-divisions').textContent = divisions.represented.toLocaleString('en-PH');
+    element('attendance-branches').textContent = branches.represented.toLocaleString('en-PH');
+    element('attendance-breakdown-title').textContent = `Check-ins by ${reportGrouping}`;
+    for (const button of groupingButtons) {
+        button.setAttribute('aria-pressed', String(button.dataset.attendanceGroup === reportGrouping));
+    }
+
+    const chart = element('attendance-bars');
+    chart.replaceChildren(...breakdown.rows.map(({ label, count }) => {
+        const share = count / total;
+        const row = document.createElement('li');
+        const header = document.createElement('div');
+        const name = document.createElement('span');
+        const amount = document.createElement('span');
+        const track = document.createElement('div');
+        const fill = document.createElement('span');
+        header.className = 'attendance-bar-label';
+        name.textContent = label;
+        amount.textContent = `${count.toLocaleString('en-PH')} · ${shareDisplay.format(share)}`;
+        track.className = 'attendance-bar-track';
+        track.setAttribute('aria-hidden', 'true');
+        fill.style.width = `${share * 100}%`;
+        track.append(fill);
+        header.append(name, amount);
+        row.append(header, track);
+        return row;
+    }));
+    chart.hidden = total === 0;
+    element('attendance-bars-empty').hidden = total > 0;
+    element('attendance-overview').hidden = false;
+}
+
 function renderReport() {
     const matches = matchingRows(reportRecords, element('report-search'));
     element('report-summary').textContent = recordsCount(matches.length, reportRecords.length, 'check-in', 'check-ins');
@@ -397,7 +462,8 @@ function renderReport() {
         row.setAttribute('role', 'row');
         row.append(
             makeCell('Staff name', makeName(record.staffName)),
-            makeCell('Division', staffDivision(record)),
+            makeCell('Division', record.division || '—'),
+            makeCell('Branch', record.branch || '—'),
             makeCell('Check-in time', formattedDate(record.timestamp, timestampDisplay)),
         );
         return row;
@@ -427,24 +493,29 @@ async function loadReport() {
     const id = element('report-event').value;
     const version = ++reportVersion;
     const empty = element('report-empty');
-    reportRecords = [];
-    element('report-rows').replaceChildren();
-    element('report-summary').textContent = '';
-    empty.hidden = false;
-    updateReportButtons(Boolean(id));
-    if (!id) {
-        empty.textContent = 'No events are available to report on.';
-        return;
+    const refreshing = Boolean(id && loadedReportEventId === id);
+    setNotice('workspace-status', '');
+    if (!refreshing) {
+        reportRecords = [];
+        loadedReportEventId = null;
+        element('attendance-overview').hidden = true;
+        element('report-rows').replaceChildren();
+        element('report-summary').textContent = '';
+        empty.hidden = false;
+        empty.textContent = id ? 'Loading attendance…' : 'No events are available to report on.';
     }
-    empty.textContent = 'Loading attendance…';
+    updateReportButtons(Boolean(id));
+    if (!id) return;
     try {
         const result = await request(`/api/admin/events/${encodeURIComponent(id)}/attendance`);
         if (version !== reportVersion) return;
         reportRecords = result.records;
+        loadedReportEventId = id;
+        renderAttendanceOverview();
         renderReport();
     } catch (error) {
         if (version !== reportVersion) return;
-        empty.textContent = 'Attendance could not be loaded. Select Refresh to try again.';
+        if (!refreshing) empty.textContent = 'Attendance could not be loaded. Select Refresh to try again.';
         showFailure('workspace-status', error);
     } finally {
         if (version === reportVersion) updateReportButtons();
@@ -650,6 +721,12 @@ element('close-active-event').addEventListener('click', () => {
     if (current) confirmEvent(current, 'close');
 });
 element('report-event').addEventListener('change', loadReport);
+for (const button of groupingButtons) {
+    button.addEventListener('click', () => {
+        reportGrouping = button.dataset.attendanceGroup;
+        renderAttendanceOverview();
+    });
+}
 element('report-search').addEventListener('input', renderReport);
 element('refresh-report').addEventListener('click', loadReport);
 

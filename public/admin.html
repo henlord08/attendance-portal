@@ -104,34 +104,71 @@
                 <section id="attendance-view" aria-labelledby="attendance-title" hidden>
                     <div class="section-heading">
                         <div>
-                            <h2 id="attendance-title" tabindex="-1">Attendance</h2>
-                            <p class="muted">Review check-ins by event and download records. Times are shown in Philippine time.</p>
+                            <h2 id="attendance-title" tabindex="-1">Attendance dashboard</h2>
                         </div>
                     </div>
-                    <div class="surface list-surface">
-                        <div class="records-toolbar">
+                    <div class="attendance-dashboard">
+                        <div class="surface records-toolbar attendance-toolbar">
                             <div class="field">
                                 <label for="report-event">Event</label>
                                 <select id="report-event"></select>
-                            </div>
-                            <div class="field">
-                                <label for="report-search">Find a check-in</label>
-                                <input id="report-search" type="search" placeholder="Name or division" autocomplete="off">
                             </div>
                             <div class="toolbar-actions">
                                 <button type="button" class="button button-outline" id="refresh-report" disabled>Refresh</button>
                                 <button type="button" class="button button-primary" id="export-report" disabled>Download CSV</button>
                             </div>
                         </div>
-                        <p class="records-summary" id="report-summary" role="status"></p>
-                        <div class="records-table">
-                            <table role="table">
-                                <caption class="visually-hidden">Attendance records for the selected event</caption>
-                                <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Check-in time</th></tr></thead>
-                                <tbody role="rowgroup" id="report-rows"></tbody>
-                            </table>
+                        <div id="attendance-overview" class="attendance-overview" hidden>
+                            <dl class="attendance-metrics" aria-label="Attendance summary">
+                                <div class="surface attendance-metric attendance-metric-total">
+                                    <dt>Total check-ins</dt>
+                                    <dd id="attendance-total"></dd>
+                                </div>
+                                <div class="surface attendance-metric">
+                                    <dt>Divisions represented</dt>
+                                    <dd id="attendance-divisions"></dd>
+                                </div>
+                                <div class="surface attendance-metric">
+                                    <dt>Branches represented</dt>
+                                    <dd id="attendance-branches"></dd>
+                                </div>
+                            </dl>
+                            <section class="surface attendance-breakdown" aria-labelledby="attendance-breakdown-title">
+                                <div class="list-heading">
+                                    <div>
+                                        <h3 id="attendance-breakdown-title">Check-ins by division</h3>
+                                        <p class="muted">Share of total check-ins</p>
+                                    </div>
+                                    <div class="attendance-grouping" role="group" aria-label="Group check-ins by">
+                                        <button type="button" data-attendance-group="division" aria-pressed="true">Division</button>
+                                        <button type="button" data-attendance-group="branch" aria-pressed="false">Branch</button>
+                                    </div>
+                                </div>
+                                <ul class="attendance-bars" id="attendance-bars" role="list" aria-labelledby="attendance-breakdown-title" tabindex="0" hidden></ul>
+                                <p class="empty-state" id="attendance-bars-empty" hidden>No check-ins to show for this event.</p>
+                            </section>
                         </div>
-                        <p class="empty-state" id="report-empty">Choose an event to see its attendance.</p>
+                        <div class="surface list-surface">
+                            <div class="list-heading attendance-records-heading">
+                                <div>
+                                    <h3>Check-in records</h3>
+                                    <p class="muted">Times shown in Philippine time</p>
+                                </div>
+                                <div class="field">
+                                    <label for="report-search">Find a check-in</label>
+                                    <input id="report-search" type="search" placeholder="Name, division or branch" autocomplete="off">
+                                </div>
+                            </div>
+                            <p class="records-summary" id="report-summary" role="status"></p>
+                            <div class="records-table">
+                                <table role="table">
+                                    <caption class="visually-hidden">Attendance records for the selected event</caption>
+                                    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Branch</th><th scope="col" role="columnheader">Check-in time</th></tr></thead>
+                                    <tbody role="rowgroup" id="report-rows"></tbody>
+                                </table>
+                            </div>
+                            <p class="empty-state" id="report-empty">Choose an event to see its attendance.</p>
+                        </div>
                     </div>
                 </section>
 
