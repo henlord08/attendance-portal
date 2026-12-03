@@ -154,16 +154,19 @@
                                     <h3>Check-in records</h3>
                                     <p class="muted">Times shown in Philippine time</p>
                                 </div>
-                                <div class="field">
-                                    <label for="report-search">Find a check-in</label>
-                                    <input id="report-search" type="search" placeholder="Name, division or branch" autocomplete="off">
+                                <div class="record-controls">
+                                    <div class="field">
+                                        <label for="report-search">Find a check-in</label>
+                                        <input id="report-search" type="search" placeholder="Name, division or branch" autocomplete="off">
+                                    </div>
+                                    <button type="button" id="add-check-in" class="button button-primary" disabled>Add check-in</button>
                                 </div>
                             </div>
                             <p class="records-summary" id="report-summary" role="status"></p>
                             <div class="records-table">
                                 <table role="table">
                                     <caption class="visually-hidden">Attendance records for the selected event</caption>
-                                    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Branch</th><th scope="col" role="columnheader">Check-in time</th></tr></thead>
+                                    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Branch</th><th scope="col" role="columnheader">Check-in time</th><th scope="col" role="columnheader">Actions</th></tr></thead>
                                     <tbody role="rowgroup" id="report-rows"></tbody>
                                 </table>
                             </div>
@@ -176,8 +179,9 @@
                     <div class="section-heading">
                         <div>
                             <h2 id="staff-title" tabindex="-1">Staff roster</h2>
-                            <p class="muted">Review the directory and preview updates from HR before applying them.</p>
+                            <p class="muted">Manage the staff who can check in and import updates from HR.</p>
                         </div>
+                        <button type="button" id="add-staff" class="button button-primary">Add staff</button>
                     </div>
                     <div class="surface list-surface import-surface">
                         <h3>Import employee roster</h3>
@@ -205,7 +209,7 @@
                         <div class="records-toolbar">
                             <div class="field">
                                 <label for="staff-search">Find an employee</label>
-                                <input id="staff-search" type="search" placeholder="Name or division" autocomplete="off">
+                                <input id="staff-search" type="search" placeholder="Name, division or branch" autocomplete="off">
                             </div>
                             <button type="button" class="button button-outline" id="refresh-staff">Refresh</button>
                         </div>
@@ -213,7 +217,7 @@
                         <div class="records-table">
                             <table role="table">
                                 <caption class="visually-hidden">Employee roster</caption>
-                                <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Status</th></tr></thead>
+                                <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Staff name</th><th scope="col" role="columnheader">Division</th><th scope="col" role="columnheader">Branch</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Actions</th></tr></thead>
                                 <tbody role="rowgroup" id="staff-rows"></tbody>
                             </table>
                         </div>
@@ -248,6 +252,66 @@
                 <div class="dialog-actions">
                     <button type="button" class="button button-outline" data-close="event-dialog">Cancel</button>
                     <button type="submit" class="button button-primary" id="save-event">Create event</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="staff-dialog" aria-labelledby="staff-dialog-title">
+            <form id="staff-form" class="dialog-content">
+                <div class="dialog-heading">
+                    <h2 id="staff-dialog-title">Add staff</h2>
+                    <button type="button" class="icon-button" data-close="staff-dialog" aria-label="Close staff form">×</button>
+                </div>
+                <div class="field">
+                    <label for="staff-name-input">Staff name</label>
+                    <input name="staffName" id="staff-name-input" maxlength="150" required>
+                </div>
+                <div class="dialog-fields">
+                    <div class="field"><label for="staff-division-input">Division</label><input name="division" id="staff-division-input" maxlength="100"></div>
+                    <div class="field"><label for="staff-branch-input">Branch</label><input name="branch" id="staff-branch-input" maxlength="100"></div>
+                </div>
+                <div class="field"><label for="staff-position-input">Position</label><input name="position" id="staff-position-input" maxlength="100"></div>
+                <p class="notice" role="status" id="staff-form-status" hidden></p>
+                <div class="dialog-actions">
+                    <button type="button" class="button button-outline" data-close="staff-dialog">Cancel</button>
+                    <button type="submit" class="button button-primary" id="save-staff">Save staff</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="attendance-dialog" aria-labelledby="attendance-dialog-title">
+            <form id="attendance-form" class="dialog-content">
+                <div class="dialog-heading">
+                    <div>
+                        <h2 id="attendance-dialog-title">Add check-in</h2>
+                        <p class="muted" id="attendance-dialog-event"></p>
+                    </div>
+                    <button type="button" class="icon-button" data-close="attendance-dialog" aria-label="Close check-in form">×</button>
+                </div>
+                <div class="field">
+                    <label for="attendance-staff-search">Search the staff directory</label>
+                    <input type="search" id="attendance-staff-search" placeholder="Name, division or branch" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="attendance-person">Staff member</label>
+                    <select name="employeeId" id="attendance-person"></select>
+                </div>
+                <div class="field">
+                    <label for="attendance-name-input">Name on the check-in</label>
+                    <input name="staffName" id="attendance-name-input" maxlength="150" required>
+                </div>
+                <div class="dialog-fields">
+                    <div class="field"><label for="attendance-division-input">Division</label><input name="division" id="attendance-division-input" maxlength="100"></div>
+                    <div class="field"><label for="attendance-branch-input">Branch</label><input name="branch" id="attendance-branch-input" maxlength="100"></div>
+                </div>
+                <div class="field">
+                    <label for="attendance-time-input">Check-in date and time <span class="optional">(Philippine time)</span></label>
+                    <input name="localTime" id="attendance-time-input" type="datetime-local" step="1" required>
+                </div>
+                <p class="notice" role="status" id="attendance-form-status" hidden></p>
+                <div class="dialog-actions">
+                    <button type="button" class="button button-outline" data-close="attendance-dialog">Cancel</button>
+                    <button type="submit" class="button button-primary" id="save-attendance">Save check-in</button>
                 </div>
             </form>
         </dialog>

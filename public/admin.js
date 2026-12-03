@@ -7,6 +7,10 @@ const dateDisplay = new Intl.DateTimeFormat('en-PH', {
 const timestampDisplay = new Intl.DateTimeFormat('en-PH', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: manilaTimezone,
 });
+const inputTimeDisplay = new Intl.DateTimeFormat('en', {
+    timeZone: manilaTimezone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
 const shareDisplay = new Intl.NumberFormat('en-PH', { style: 'percent', maximumFractionDigits: 1 });
 const groupingButtons = [...document.querySelectorAll('[data-attendance-group]')];
 const statusLabels = {
@@ -15,7 +19,7 @@ const statusLabels = {
     closed: 'Archived',
     archived: 'Archived',
     active: 'Active',
-    inactive: 'Inactive',
+    inactive: 'Removed',
 };
 const changeLabels = {
     add: 'Add',
@@ -43,6 +47,8 @@ let previewCsv = '';
 let previewRevision = '';
 let previewVersion = 0;
 let pendingAction = null;
+let staffEditor = null;
+let attendanceEditor = null;
 
 class ApiError extends Error {
     constructor(status, details) {
@@ -83,6 +89,7 @@ async function request(path, { method = 'GET', body, publicRequest = false, down
         }
         throw new ApiError(response.status, details);
     }
+    if (response.status === 204) return null;
     return download ? response : response.json();
 }
 
@@ -111,6 +118,8 @@ function clearWorkspace() {
     staffVersion += 1;
     clearPreview();
     pendingAction = null;
+    staffEditor = null;
+    attendanceEditor = null;
     element('sign-in-view').hidden = false;
     element('workspace').hidden = true;
     element('session').hidden = true;
@@ -124,7 +133,8 @@ function clearWorkspace() {
     element('roster-csv').value = '';
     element('report-search').value = '';
     element('staff-search').value = '';
-    element('event-form').reset();
+    for (const id of ['event-form', 'staff-form', 'attendance-form']) element(id).reset();
+    element('attendance-person').replaceChildren();
     element('attendance-overview').hidden = true;
     for (const id of ['event-rows', 'report-rows', 'attendance-bars', 'staff-rows', 'report-event']) {
         element(id).replaceChildren();
@@ -132,10 +142,10 @@ function clearWorkspace() {
     for (const id of ['refresh-events', 'refresh-staff']) {
         setButtonBusy(element(id), false);
     }
-    for (const id of ['event-dialog', 'confirm-dialog']) {
+    for (const id of ['event-dialog', 'confirm-dialog', 'staff-dialog', 'attendance-dialog']) {
         element(id).close();
     }
-    for (const id of ['workspace-status', 'event-form-status', 'confirm-status']) {
+    for (const id of ['workspace-status', 'event-form-status', 'confirm-status', 'staff-form-status', 'attendance-form-status']) {
         setNotice(id, '');
     }
 }
@@ -233,6 +243,18 @@ function actionButton(label, callback) {
     return button;
 }
 
+function recordActions(name, edit, action, change, destructive = true) {
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    const editButton = actionButton('Edit', edit);
+    const changeButton = actionButton(action, change);
+    editButton.setAttribute('aria-label', `Edit ${name}`);
+    changeButton.setAttribute('aria-label', `${action} ${name}`);
+    if (destructive) changeButton.classList.add('record-delete');
+    actions.append(editButton, changeButton);
+    return actions;
+}
+
 function makeCell(label, content) {
     const cell = document.createElement('td');
     cell.dataset.label = label;
@@ -269,11 +291,16 @@ function formattedDate(iso, formatter) {
 }
 
 function currentManilaDate() {
-    const parts = new Intl.DateTimeFormat('en', {
-        timeZone: manilaTimezone, year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts();
+    return manilaDateTimeInput(new Date()).slice(0, 10);
+}
+
+function manilaDateTimeInput(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const parts = inputTimeDisplay.formatToParts(date);
     const fields = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-    return `${fields.year}-${fields.month}-${fields.day}`;
+    return `${fields.year}-${fields.month}-${fields.day}T${fields.hour}:${fields.minute}:${fields.second}`;
 }
 
 function renderEvents() {
@@ -465,6 +492,8 @@ function renderReport() {
             makeCell('Division', record.division || '—'),
             makeCell('Branch', record.branch || '—'),
             makeCell('Check-in time', formattedDate(record.timestamp, timestampDisplay)),
+            makeCell('Actions', recordActions(record.staffName, () => openAttendanceEditor(record),
+                'Delete', () => confirmAttendanceDelete(record))),
         );
         return row;
     });
@@ -483,10 +512,12 @@ function openReport(id) {
 }
 
 function updateReportButtons(loading = false) {
-    const available = Boolean(element('report-event').value);
+    const selectedId = element('report-event').value;
+    const available = Boolean(selectedId);
     element('report-search').disabled = !available || loading;
     element('refresh-report').disabled = !available || loading;
     element('export-report').disabled = !available || loading;
+    element('add-check-in').disabled = !available || selectedId === 'legacy' || loading;
 }
 
 async function loadReport() {
@@ -530,8 +561,11 @@ function renderStaff() {
         row.setAttribute('role', 'row');
         row.append(
             makeCell('Staff name', makeName(member.staffName)),
-            makeCell('Division', staffDivision(member)),
+            makeCell('Division', member.division),
+            makeCell('Branch', member.branch),
             makeCell('Status', badge(member.active ? 'active' : 'inactive')),
+            makeCell('Actions', recordActions(member.staffName, () => openStaffEditor(member),
+                member.active ? 'Remove' : 'Restore', () => confirmStaffStatus(member), member.active)),
         );
         return row;
     });
@@ -557,6 +591,145 @@ async function loadStaff() {
         if (!staff.length) element('staff-empty').textContent = 'The staff roster could not be loaded.';
     } finally {
         if (version === staffVersion) setButtonBusy(button, false);
+    }
+}
+
+function openStaffEditor(member = null) {
+    staffEditor = { member };
+    const form = element('staff-form');
+    form.reset();
+    for (const field of ['staffName', 'division', 'branch', 'position']) {
+        form.elements[field].value = member?.[field] || '';
+    }
+    element('staff-dialog-title').textContent = member ? 'Edit staff' : 'Add staff';
+    setNotice('staff-form-status', '');
+    element('staff-dialog').showModal();
+    element('staff-name-input').focus();
+}
+
+function confirmStaffStatus(member) {
+    const remove = member.active;
+    const path = `/api/admin/staff/${encodeURIComponent(member.employeeId)}`;
+    confirmAction({
+        title: remove ? 'Remove staff from the roster?' : 'Restore staff to the roster?',
+        details: remove
+            ? `${member.staffName} will be removed from staff check-in search. Recorded attendance is retained.`
+            : `${member.staffName} will appear in staff check-in search again.`,
+        label: remove ? 'Remove staff' : 'Restore staff',
+        destructive: remove,
+        action: async () => {
+            await request(remove ? path : `${path}/restore`, {
+                method: remove ? 'DELETE' : 'POST', body: { revision: member.revision },
+            });
+            return { message: remove ? 'Staff removed from check-in search.' : 'Staff restored.', refresh: loadStaff };
+        },
+    });
+}
+
+function fillAttendanceDetails(record) {
+    const form = element('attendance-form');
+    for (const field of ['staffName', 'division', 'branch']) form.elements[field].value = record?.[field] || '';
+}
+
+function renderAttendancePeople() {
+    const select = element('attendance-person');
+    const selected = select.value;
+    const matches = matchingRows(attendanceEditor.roster, element('attendance-staff-search'));
+    const previouslySelected = attendanceEditor.roster.find((record) => record.employeeId === selected);
+    if (previouslySelected && !matches.includes(previouslySelected)) matches.unshift(previouslySelected);
+
+    const placeholder = attendanceEditor.record ? 'Keep recorded staff member'
+        : matches.length ? 'Choose a staff member' : 'No staff match';
+    select.replaceChildren(new Option(placeholder, ''), ...matches.map((record) => {
+        const label = [...new Set([record.staffName, record.division, record.branch, record.position,
+            record.active ? '' : 'Removed'].filter(Boolean))].join(' · ');
+        return new Option(label, record.employeeId);
+    }));
+    select.value = selected;
+}
+
+async function openAttendanceEditor(record = null) {
+    const eventId = element('report-event').value;
+    const event = events.find(({ id }) => id === eventId);
+    if (!event || (!record && eventId === 'legacy')) return;
+
+    const form = element('attendance-form');
+    const dialog = element('attendance-dialog');
+    const select = element('attendance-person');
+    form.reset();
+    fillAttendanceDetails(record);
+    const time = element('attendance-time-input');
+    time.value = manilaDateTimeInput(record ? record.timestamp : event.status === 'open' ? new Date() : null);
+    const editor = { eventId, record, roster: [], initialTime: time.value };
+    attendanceEditor = editor;
+    element('attendance-dialog-title').textContent = record ? 'Edit check-in' : 'Add check-in';
+    element('attendance-dialog-event').textContent = event.name;
+    element('attendance-staff-search').value = '';
+    element('attendance-staff-search').disabled = true;
+    select.required = !record;
+    select.disabled = true;
+    select.replaceChildren(new Option('Loading staff…', ''));
+    element('save-attendance').disabled = !record;
+    setNotice('attendance-form-status', '');
+    dialog.showModal();
+
+    try {
+        const { staff: roster } = await request('/api/admin/staff');
+        if (attendanceEditor !== editor || !dialog.open) return;
+        editor.roster = roster;
+        renderAttendancePeople();
+        select.disabled = false;
+        element('attendance-staff-search').disabled = false;
+        element('save-attendance').disabled = false;
+    } catch (error) {
+        if (attendanceEditor !== editor || !dialog.open) return;
+        select.replaceChildren(new Option(record ? 'Keep recorded staff member' : 'Staff directory unavailable', ''));
+        showFailure('attendance-form-status', error);
+    }
+}
+
+function attendancePath(id, recordId) {
+    const base = `/api/admin/events/${encodeURIComponent(id)}/attendance`;
+    return recordId ? `${base}/${encodeURIComponent(recordId)}` : base;
+}
+
+function confirmAttendanceDelete(record) {
+    const path = attendancePath(element('report-event').value, record.id);
+    confirmAction({
+        title: 'Delete this check-in?',
+        details: `The check-in for ${record.staffName} will be removed from this event’s totals and CSV exports.`,
+        label: 'Delete check-in', destructive: true,
+        action: async () => {
+            await request(path, { method: 'DELETE', body: { revision: record.revision } });
+            return { message: 'Check-in deleted.', refresh: loadReport };
+        },
+    });
+}
+
+async function refreshAfterChange(refresh, message) {
+    setNotice('workspace-status', '');
+    await refresh();
+    if (!element('workspace').hidden && element('workspace-status').hidden) {
+        setNotice('workspace-status', message, 'success');
+    }
+}
+
+async function saveRecord({ name, path, body, editing, refresh, message }) {
+    const dialog = element(`${name}-dialog`);
+    const button = element(`save-${name}`);
+    if (button.disabled) return;
+    setButtonBusy(button, true, 'Saving…');
+    setDialogBusy(dialog, true);
+    setNotice(`${name}-form-status`, '');
+    try {
+        await request(path, { method: editing ? 'PATCH' : 'POST', body });
+        dialog.close();
+        await refreshAfterChange(refresh, message);
+    } catch (error) {
+        showFailure(`${name}-form-status`, error);
+    } finally {
+        setButtonBusy(button, false);
+        setDialogBusy(dialog, false);
     }
 }
 
@@ -697,8 +870,7 @@ element('confirm-form').addEventListener('submit', async (event) => {
     try {
         const { message, refresh } = await pendingAction();
         dialog.close();
-        setNotice('workspace-status', message, 'success');
-        await refresh();
+        await refreshAfterChange(refresh, message);
         if (!element('workspace').hidden && document.activeElement === document.body) {
             const view = navButtons.find((button) => button.hasAttribute('aria-current'))?.dataset.view;
             element(`${view}-title`)?.focus();
@@ -713,6 +885,39 @@ element('confirm-form').addEventListener('submit', async (event) => {
 
 element('confirm-dialog').addEventListener('close', (event) => {
     if (!event.currentTarget.open) pendingAction = null;
+});
+element('staff-dialog').addEventListener('close', (event) => {
+    if (!event.currentTarget.open) staffEditor = null;
+});
+element('attendance-dialog').addEventListener('close', (event) => {
+    if (!event.currentTarget.open) attendanceEditor = null;
+});
+element('add-staff').addEventListener('click', () => openStaffEditor());
+element('staff-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!staffEditor) return;
+    const { member } = staffEditor;
+    const body = Object.fromEntries(new FormData(event.currentTarget));
+    if (member) body.revision = member.revision;
+    saveRecord({ name: 'staff', path: member ? `/api/admin/staff/${encodeURIComponent(member.employeeId)}` : '/api/admin/staff',
+        body, editing: Boolean(member), refresh: loadStaff, message: member ? 'Staff updated.' : 'Staff added.' });
+});
+element('add-check-in').addEventListener('click', () => openAttendanceEditor());
+element('attendance-staff-search').addEventListener('input', () => renderAttendancePeople());
+element('attendance-person').addEventListener('change', (event) => {
+    if (!attendanceEditor) return;
+    const member = attendanceEditor.roster.find((record) => record.employeeId === event.currentTarget.value);
+    fillAttendanceDetails(member || attendanceEditor.record);
+});
+element('attendance-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!attendanceEditor) return;
+    const { eventId, record, initialTime } = attendanceEditor;
+    const { localTime, ...body } = Object.fromEntries(new FormData(event.currentTarget));
+    body.timestamp = record?.timestamp && localTime === initialTime ? record.timestamp : `${localTime}+08:00`;
+    if (record) body.revision = record.revision;
+    saveRecord({ name: 'attendance', path: attendancePath(eventId, record?.id), body, editing: Boolean(record),
+        refresh: loadReport, message: record ? 'Check-in updated.' : 'Check-in added.' });
 });
 element('refresh-events').addEventListener('click', loadEvents);
 element('view-active-report').addEventListener('click', () => openReport(activeEventId));

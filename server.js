@@ -2,7 +2,8 @@ const path = require('node:path');
 const { createCipheriv, createDecipheriv, createHash, randomBytes } = require('node:crypto');
 const express = require('express');
 const { AppError } = require('./lib/errors');
-const { EMPLOYEE_ID, parseStaffCsv, reviewStaffRows, attendanceCsv } = require('./lib/roster-csv');
+const { EMPLOYEE_ID, canonicalId, parseStaffCsv, reviewStaffRows, attendanceCsv } = require('./lib/roster-csv');
+const { staffForAdmin } = require('./lib/admin-records');
 
 const PUBLIC_DIRECTORY = path.join(__dirname, 'public');
 const EVENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
@@ -34,6 +35,34 @@ function parseEvent(input) {
         throw new AppError(400, 'INVALID_INPUT', 'Enter an event name and check the location and date.');
     }
     return { name, location, startAt };
+}
+
+function recordText(input, names) {
+    const fields = { staffName: textInput(input?.staffName, 150) };
+    for (const name of names) fields[name] = textInput(input?.[name] ?? '', 100);
+    if (!fields.staffName || Object.values(fields).includes(null)) {
+        throw new AppError(400, 'INVALID_INPUT', 'Enter a staff name and check the organizational details.');
+    }
+    return fields;
+}
+
+function parseAttendance(input, adding) {
+    const details = recordText(input, ['branch', 'division']);
+    const employeeId = input?.employeeId ?? '';
+    if ((adding || employeeId !== '') && (typeof employeeId !== 'string' || !EMPLOYEE_ID.test(employeeId))) {
+        throw new AppError(400, 'INVALID_INPUT', 'Choose a staff member from the roster.');
+    }
+    if (typeof input?.timestamp !== 'string' || !validEventDate(input.timestamp)) {
+        throw new AppError(400, 'INVALID_INPUT', 'Enter a valid check-in date and time.');
+    }
+    return { ...details, employeeId: canonicalId(employeeId), timestamp: new Date(input.timestamp).toISOString() };
+}
+
+function readRevision(input) {
+    if (typeof input?.revision !== 'string' || !/^[a-f0-9]{64}$/.test(input.revision)) {
+        throw new AppError(409, 'RECORD_CHANGED', 'Refresh the list before making this change.');
+    }
+    return input.revision;
 }
 
 function staffSelection(secret) {
@@ -144,6 +173,15 @@ function createApp({ store, verifyToken, firebaseConfig = null, demo = false, se
         if (!EVENT_ID.test(value)) throw new AppError(404, 'EVENT_NOT_FOUND', 'This event could not be found.');
         next();
     });
+    adminRoutes.param('recordId', (req, res, next, value) => {
+        if (!EVENT_ID.test(value)) throw new AppError(404, 'ATTENDANCE_NOT_FOUND', 'This check-in could not be found.');
+        next();
+    });
+    adminRoutes.param('staffId', (req, res, next, value) => {
+        if (!EMPLOYEE_ID.test(value)) throw new AppError(404, 'STAFF_NOT_FOUND', 'This staff record could not be found.');
+        req.params.staffId = canonicalId(value);
+        next();
+    });
 
     adminRoutes.get('/session', (req, res) => {
         res.json({ name: req.admin.name || req.admin.email || 'Administrator', email: req.admin.email || '' });
@@ -169,6 +207,23 @@ function createApp({ store, verifyToken, firebaseConfig = null, demo = false, se
         const records = await store.listAttendance(req.params.id);
         res.json({ records });
     });
+    adminRoutes.post('/events/:id/attendance', async (req, res) => {
+        if (req.params.id === LEGACY_EVENT.id) {
+            throw new AppError(409, 'EVENT_STATE', 'Choose an event to add a check-in.');
+        }
+        const record = await store.changeAttendance(req.params.id, null, 'add',
+            parseAttendance(req.body, true), null, req.admin.uid);
+        res.status(201).json({ record });
+    });
+    adminRoutes.patch('/events/:id/attendance/:recordId', async (req, res) => {
+        const record = await store.changeAttendance(req.params.id, req.params.recordId, 'edit',
+            parseAttendance(req.body, false), readRevision(req.body), req.admin.uid);
+        res.json({ record });
+    });
+    adminRoutes.delete('/events/:id/attendance/:recordId', async (req, res) => {
+        await store.changeAttendance(req.params.id, req.params.recordId, 'delete', null, readRevision(req.body), req.admin.uid);
+        res.status(204).end();
+    });
     adminRoutes.get('/events/:id/export', async (req, res) => {
         const records = await store.listAttendance(req.params.id);
         res.attachment('attendance-' + req.params.id + '.csv');
@@ -176,7 +231,24 @@ function createApp({ store, verifyToken, firebaseConfig = null, demo = false, se
         res.send(attendanceCsv(records));
     });
     adminRoutes.get('/staff', async (req, res) => {
-        const staff = (await store.listStaff()).map(({ sourceEmployeeId, ...record }) => record);
+        const staff = (await store.listStaff()).map(staffForAdmin);
+        res.json({ staff });
+    });
+    adminRoutes.post('/staff', async (req, res) => {
+        const staff = await store.changeStaff(null, 'add', recordText(req.body, ['branch', 'division', 'position']), null, req.admin.uid);
+        res.status(201).json({ staff });
+    });
+    adminRoutes.patch('/staff/:staffId', async (req, res) => {
+        const staff = await store.changeStaff(req.params.staffId, 'edit',
+            recordText(req.body, ['branch', 'division', 'position']), readRevision(req.body), req.admin.uid);
+        res.json({ staff });
+    });
+    adminRoutes.delete('/staff/:staffId', async (req, res) => {
+        await store.changeStaff(req.params.staffId, 'remove', null, readRevision(req.body), req.admin.uid);
+        res.status(204).end();
+    });
+    adminRoutes.post('/staff/:staffId/restore', async (req, res) => {
+        const staff = await store.changeStaff(req.params.staffId, 'restore', null, readRevision(req.body), req.admin.uid);
         res.json({ staff });
     });
     adminRoutes.post('/staff/preview', async (req, res) => {

@@ -290,6 +290,10 @@ input[type="file"]::file-selector-button {
 .table-name { display: block; color: var(--ink); font-weight: 675; }
 .table-detail { display: block; color: var(--muted); font-size: .81rem; }
 .row-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.record-controls { display: flex; flex: 1 1 21rem; flex-wrap: wrap; gap: .65rem; align-items: end; justify-content: flex-end; }
+.record-controls .field { flex: 0 1 16rem; }
+.button-outline.record-delete { color: #972c41; border-color: #e1b7c0; }
+.button-outline.record-delete:hover { color: #792237; background: #fff0f3; }
 .pill {
     display: inline-flex;
     align-items: center;
@@ -400,7 +404,6 @@ input[type="file"]::file-selector-button {
 .attendance-bar-label span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
 .attendance-bar-track { height: .5rem; background: #e9eef9; border-radius: 999px; overflow: hidden; }
 .attendance-bar-track span { display: block; height: 100%; border-radius: inherit; background: #3262b6; }
-.attendance-records-heading .field { flex: 0 1 19rem; }
 
 .import-surface { padding: 1rem 1.15rem; }
 .import-surface > p { margin-top: .4rem; }
@@ -421,6 +424,7 @@ dialog {
 }
 dialog::backdrop { background: #14204a88; }
 .dialog-content { display: grid; gap: .85rem; padding: clamp(1rem, 4vw, 1.4rem); }
+.dialog-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
 .dialog-heading { display: flex; align-items: start; justify-content: space-between; gap: .5rem; }
 .dialog-heading h2 { font-size: 1.4rem; letter-spacing: -.035em; }
 .dialog-heading p { margin-top: .35rem; }
@@ -452,7 +456,8 @@ dialog::backdrop { background: #14204a88; }
     .attendance-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
     .attendance-metric-total { grid-column: 1 / -1; }
     .attendance-breakdown { padding: .85rem; }
-    .attendance-records-heading .field { flex-basis: 100%; }
+    .record-controls { justify-content: flex-start; }
+    .record-controls .field { flex-basis: 100%; }
     .records-table table, .records-table tbody, .records-table tr { display: block; }
     .records-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .records-table tr { padding: .65rem .85rem; border-top: 1px solid var(--border); }
@@ -473,6 +478,7 @@ dialog::backdrop { background: #14204a88; }
 }
 @media (max-width: 22rem) {
     .nav-icon { display: none; }
+    .dialog-fields { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0s !important; }
