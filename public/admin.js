@@ -133,6 +133,7 @@ function clearWorkspace() {
     element('roster-csv').value = '';
     element('report-search').value = '';
     element('staff-search').value = '';
+    element('staff-status-filter').value = 'active';
     for (const id of ['event-form', 'staff-form', 'attendance-form']) element(id).reset();
     element('attendance-person').replaceChildren();
     element('attendance-overview').hidden = true;
@@ -554,8 +555,10 @@ async function loadReport() {
 }
 
 function renderStaff() {
-    const matches = matchingRows(staff, element('staff-search'));
-    element('staff-summary').textContent = recordsCount(matches.length, staff.length, 'employee', 'employees');
+    const status = element('staff-status-filter').value;
+    const listed = staff.filter((member) => member.active === (status === 'active'));
+    const matches = matchingRows(listed, element('staff-search'));
+    element('staff-summary').textContent = recordsCount(matches.length, listed.length, `${status} employee`, `${status} employees`);
     const rows = matches.map((member) => {
         const row = document.createElement('tr');
         row.setAttribute('role', 'row');
@@ -570,9 +573,9 @@ function renderStaff() {
         return row;
     });
     element('staff-rows').replaceChildren(...rows);
-    element('staff-empty').textContent = staff.length
+    element('staff-empty').textContent = listed.length
         ? 'No employees match your search.'
-        : 'The roster is empty.';
+        : `There are no ${status} staff.`;
     element('staff-empty').hidden = Boolean(rows.length);
 }
 
@@ -960,6 +963,7 @@ element('export-report').addEventListener('click', async () => {
 });
 
 element('staff-search').addEventListener('input', renderStaff);
+element('staff-status-filter').addEventListener('change', renderStaff);
 element('refresh-staff').addEventListener('click', loadStaff);
 element('roster-csv').addEventListener('change', clearPreview);
 
