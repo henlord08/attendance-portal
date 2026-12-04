@@ -237,6 +237,32 @@ button, input { font: inherit; }
 
 .check-in-card input::placeholder { color: #65738b; opacity: 1; }
 .field-hint { margin: 0; color: #53617c; font-size: 0.83rem; line-height: 1.45; }
+.operator-password-group { display: grid; gap: .55rem; }
+.operator-session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8rem;
+  padding: .35rem .65rem;
+  margin-top: 1rem;
+  border-radius: .72rem;
+  background: #edf3ff;
+  color: #293c73;
+  font-size: .82rem;
+}
+.operator-session span { overflow-wrap: anywhere; }
+.operator-link {
+  justify-self: start;
+  min-height: 2.75rem;
+  padding: .4rem;
+  border: 0;
+  border-radius: .45rem;
+  color: #304798;
+  background: transparent;
+  font-weight: 650;
+  cursor: pointer;
+}
+.operator-link:hover { background: #e5edfd; }
 
 .name-matches {
   list-style: none;

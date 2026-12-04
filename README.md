@@ -1,6 +1,6 @@
 # BansalanCoop Staff Attendance
 
-Staff use the shared attendance link to find their name and check in to the current event. The admin portal at `/admin` requires a Firebase Authentication account with the `admin` claim.
+Assigned operators use the attendance page to record check-ins on behalf of staff. The admin portal at `/admin` requires a Firebase Authentication account with the `admin` claim.
 
 ## Local preview on Windows
 
@@ -13,16 +13,17 @@ $env:ATTENDANCE_DEMO = '1'
 npm start
 ```
 
-Open [staff check-in](http://127.0.0.1:3000/) or the [admin portal](http://127.0.0.1:3000/admin). Search for **Alex Rivera** on the staff page and **Open demo admin** on the admin sign-in screen. The preview binds to this computer and resets its sample data when it restarts. Clear `ATTENDANCE_DEMO` in the same PowerShell session before running the Firebase-backed server.
+Open [staff check-in](http://127.0.0.1:3000/) and select **Open demo check-in**. Search for **Alex Rivera** to test recording attendance. Use **Open demo admin** in the [admin portal](http://127.0.0.1:3000/admin). The preview binds to this computer and resets its sample data when it restarts. Clear `ATTENDANCE_DEMO` in the same PowerShell session before running the Firebase-backed server.
 
 ## Event workflow
 
 1. In **Events**, create a draft with the event name, date, and optional venue. Dates and check-in times in the portal are Philippine time.
-2. Open the event when staff can begin checking in. The shared staff link shows the active event. Staff search by name, choose the matching division or branch, then check in. Each staff record can check in once per event.
-3. Review check-ins or download the event CSV from **Attendance**. Select **Close event** when check-in ends. Closed events remain available in the event picker and retain their CSV exports.
-4. Open the next event. Its attendance list starts empty. Earlier attendance that predates events is available under **Legacy attendance**.
+2. In **Events**, select **Operators** for a draft or **Manage operators** for the open event. Assign each Audit Department operator by individual email address. First-time operators select **Set or reset password** on the check-in page, sign in, and verify their email if prompted.
+3. Open the event when attendance begins. The operator signs in, confirms the attendee is present, searches for their name, and selects **Check in**. Each staff record can check in once per event. New check-ins identify the operator in the attendance report.
+4. Review check-ins or download the event CSV from **Attendance**. Select **Close event** when check-in ends. Closed events remain available in the event picker and retain their CSV exports.
+5. Assign operators to the next event and open it when ready. Earlier attendance that predates events is available under **Legacy attendance**.
 
-The first release supports one open event at a time. Staff check in without signing in to an account. The organizer can supervise check-in at events that require identity verification.
+The portal supports one open event at a time. Operator access is specific to the assigned event. An administrator can revoke access in **Manage operators** and can also record check-ins using an administrator account.
 
 ## Import the HR roster
 

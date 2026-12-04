@@ -22,9 +22,9 @@
     <main class="attendance-layout">
       <section class="event-card" aria-labelledby="event-name">
         <div class="event-content">
-          <span class="event-status" id="event-status" data-state="loading"><span aria-hidden="true"></span><span id="event-status-label">Checking event status</span></span>
+          <span class="event-status" id="event-status" data-state="loading"><span aria-hidden="true"></span><span id="event-status-label">Operator access</span></span>
           <h1 id="event-name">Event attendance</h1>
-          <p id="event-description">Checking for a BansalanCoop event.</p>
+          <p id="event-description">Assigned operators record attendance at the event.</p>
         </div>
         <dl class="event-details" id="event-details" hidden>
           <div id="event-date-row" hidden><dt>Event date</dt><dd id="event-date"></dd></div>
@@ -34,13 +34,29 @@
 
       <section class="check-in-card" aria-labelledby="check-in-title">
         <div class="check-in-icon" aria-hidden="true"><span></span></div>
-        <h2 id="check-in-title">Staff check-in</h2>
-        <p id="check-in-description">Getting the latest event details.</p>
+        <h2 id="check-in-title">Operator sign-in</h2>
+        <p id="check-in-description">Use your assigned check-in account.</p>
+
+        <form id="operator-form" hidden>
+          <label for="operator-email">Email address</label>
+          <input id="operator-email" type="email" autocomplete="username" required>
+          <div id="operator-password-group" class="operator-password-group">
+            <label for="operator-password">Password</label>
+            <input id="operator-password" type="password" autocomplete="current-password" required>
+          </div>
+          <button type="submit" class="primary-button" id="sign-in-operator">Sign in</button>
+          <button type="button" class="operator-link" id="reset-operator-password">Set or reset password</button>
+        </form>
+
+        <div class="operator-session" id="operator-session" hidden>
+          <span id="operator-account"></span>
+          <button type="button" class="operator-link" id="sign-out-operator">Sign out</button>
+        </div>
 
         <form id="check-in-form" hidden>
           <label for="staff-name">Staff name</label>
-          <input id="staff-name" name="staffName" type="search" maxlength="100" placeholder="Type your first or last name" autocomplete="off" autocapitalize="words" spellcheck="false" aria-controls="name-matches" aria-describedby="name-search-status" required>
-          <p class="field-hint" id="name-search-status" role="status">Enter at least two letters, then choose your name.</p>
+          <input id="staff-name" name="staffName" type="search" maxlength="100" placeholder="Search the attendee’s name" autocomplete="off" autocapitalize="words" spellcheck="false" aria-controls="name-matches" aria-describedby="name-search-status" required>
+          <p class="field-hint" id="name-search-status" role="status">Enter at least two letters, then select the attendee.</p>
           <ul class="name-matches" id="name-matches" aria-label="Matching staff names" hidden></ul>
           <div class="selected-person" id="selected-person" hidden>
             <div><strong id="selected-name"></strong><span id="selected-details"></span></div>
@@ -50,6 +66,7 @@
         </form>
 
         <div class="feedback" id="check-in-feedback" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+        <button class="secondary-button" type="button" id="verify-operator-email" hidden>Send verification email</button>
         <button class="secondary-button" type="button" id="refresh-button" hidden>Refresh event <span aria-hidden="true">↻</span></button>
       </section>
     </main>

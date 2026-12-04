@@ -81,6 +81,7 @@
                         <p id="active-event-details"></p>
                         <div class="spotlight-actions">
                             <button class="button button-on-dark" id="view-active-report" type="button" hidden>View attendance</button>
+                            <button class="button button-outline-on-dark" id="manage-active-operators" type="button" hidden>Manage operators</button>
                             <button class="button button-outline-on-dark" id="close-active-event" type="button" hidden>Close &amp; archive</button>
                         </div>
                     </div>
@@ -261,6 +262,28 @@
                     <button type="submit" class="button button-primary" id="save-event">Create event</button>
                 </div>
             </form>
+        </dialog>
+
+        <dialog id="operators-dialog" aria-labelledby="operators-title">
+            <div class="dialog-content">
+                <div class="dialog-heading">
+                    <div>
+                        <h2 id="operators-title">Check-in operators</h2>
+                        <p class="muted" id="operators-event"></p>
+                    </div>
+                    <button type="button" class="icon-button" data-close="operators-dialog" aria-label="Close operators">×</button>
+                </div>
+                <form id="operator-assignment-form" class="operator-assignment-form" hidden>
+                    <div class="field">
+                        <label for="assignment-email">Operator email</label>
+                        <input id="assignment-email" name="email" type="email" maxlength="254" required autocomplete="off">
+                    </div>
+                    <button type="submit" class="button button-primary" id="assign-operator">Assign</button>
+                </form>
+                <p class="muted" id="operators-help" hidden>New operators use Set or reset password on the check-in page, then sign in and verify their email.</p>
+                <ul class="operator-list" id="operator-list" role="list"></ul>
+                <p class="notice" role="status" id="operators-status" hidden></p>
+            </div>
         </dialog>
 
         <dialog id="staff-dialog" aria-labelledby="staff-dialog-title">

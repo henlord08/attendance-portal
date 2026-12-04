@@ -6,6 +6,9 @@ const { createDemoStore } = require('../lib/demo-store');
 
 const fixtureAdmin = 'fixture-admin-token';
 const fixtureStaff = 'fixture-staff-token';
+const fixtureOperator = 'fixture-operator-token';
+const fixtureUnverified = 'fixture-unverified-token';
+const fixtureSecond = 'fixture-second-operator-token';
 
 function adminRequest(request) {
     return (path, method = 'GET', body) => request(`/api/admin${path}`, { method, body, token: fixtureAdmin });
@@ -18,8 +21,13 @@ async function startApp(context, options = {}) {
         verifyToken: async token => {
             if (token === fixtureAdmin) return { uid: 'admin-1', name: 'Test Admin', email: 'admin@example.test', admin: true };
             if (token === fixtureStaff) return { uid: 'staff-1', name: 'Test Staff', admin: false };
+            if (token === fixtureOperator || token === fixtureUnverified) {
+                return { uid: 'audit-1', email: 'audit.one@example.test', email_verified: token === fixtureOperator };
+            }
+            if (token === fixtureSecond) return { uid: 'audit-2', email: 'audit.two@example.test', email_verified: true };
             throw new Error('Invalid test token');
         },
+        findOrCreateOperator: async email => ({ uid: email === 'audit.one@example.test' ? 'audit-1' : 'audit-2', email }),
         ...options,
     });
     const server = app.listen(0, '127.0.0.1');
@@ -42,6 +50,9 @@ test('protects admin reads and writes and serves files only from the public dire
         ['/api/admin/events', 'GET'],
         ['/api/admin/events', 'POST'],
         ['/api/admin/events/demo-staff-assembly/close', 'POST'],
+        ['/api/admin/events/demo-staff-assembly/operators', 'GET'],
+        ['/api/admin/events/demo-staff-assembly/operators', 'POST'],
+        ['/api/admin/events/demo-staff-assembly/operators/audit-1', 'DELETE'],
         ['/api/admin/events/legacy/attendance', 'GET'],
         ['/api/admin/events/demo-staff-assembly/attendance', 'POST'],
         ['/api/admin/events/demo-staff-assembly/attendance/000101', 'PATCH'],
@@ -72,8 +83,8 @@ test('protects admin reads and writes and serves files only from the public dire
 
 test('requires a name query and returns branch matches without employee IDs', async context => {
     const request = await startApp(context);
-    const { event } = await (await request('/api/event')).json();
-    const search = query => request('/api/staff/search', { method: 'POST', body: { eventId: event.id, query } });
+    const { event } = await (await request('/api/event', { token: fixtureAdmin })).json();
+    const search = query => request('/api/staff/search', { method: 'POST', token: fixtureAdmin, body: { eventId: event.id, query } });
     assert.equal((await request('/api/staff/search')).status, 404);
     assert.equal((await search('')).status, 400);
     assert.equal((await search('a')).status, 400);
@@ -91,6 +102,51 @@ test('requires a name query and returns branch matches without employee IDs', as
         assert.notEqual(match.staffKey, '000101');
         assert.notEqual(match.staffKey, '000104');
     }
+});
+
+test('limits check-in to verified users assigned to the active event and enforces revocation', async context => {
+    const request = await startApp(context);
+    const admin = adminRequest(request);
+    const session = token => request('/api/event', { token });
+    const { event } = await (await session(fixtureAdmin)).json();
+    const path = `/events/${event.id}`;
+    const search = (token, eventId = event.id) => request('/api/staff/search', {
+        method: 'POST', token, body: { eventId, query: 'Alex Rivera' },
+    });
+    const submit = (token, staffKey) => request('/api/attend', {
+        method: 'POST', token, body: { eventId: event.id, staffKey },
+    });
+    assert.equal((await session()).status, 401);
+    assert.equal((await search()).status, 401);
+    assert.equal((await submit()).status, 401);
+    assert.equal((await session(fixtureOperator)).status, 403);
+    assert.equal((await search(fixtureOperator)).status, 403);
+
+    for (const email of ['audit.one@example.test', 'audit.two@example.test']) {
+        assert.equal((await admin(`${path}/operators`, 'POST', { email })).status, 201);
+    }
+    assert.equal((await (await admin(`${path}/operators`)).json()).operators.length, 2);
+    assert.equal((await (await session(fixtureUnverified)).json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+    assert.equal((await search(fixtureUnverified)).status, 403);
+    assert.equal((await session(fixtureOperator)).status, 200);
+    const { matches } = await (await search(fixtureOperator)).json();
+    assert.equal((await submit(fixtureSecond, matches[0].staffKey)).status, 400);
+    assert.equal((await submit(fixtureOperator, matches[0].staffKey)).status, 201);
+    const { records } = await (await admin(`${path}/attendance`)).json();
+    assert.equal(records[0].checkedInBy, 'audit-1');
+    assert.equal(records[0].checkedInByEmail, 'audit.one@example.test');
+
+    assert.equal((await admin(`${path}/operators/audit-1`, 'DELETE')).status, 204);
+    assert.equal((await session(fixtureOperator)).status, 403);
+    assert.equal((await submit(fixtureOperator, matches[1].staffKey)).status, 403);
+    assert.equal((await search(fixtureOperator)).status, 403);
+    assert.equal((await search(fixtureSecond)).status, 200);
+
+    const { event: next } = await (await admin('/events', 'POST', { name: 'Next event' })).json();
+    assert.equal((await admin(`${path}/close`, 'POST')).status, 200);
+    assert.equal((await admin(`/events/${next.id}/open`, 'POST')).status, 200);
+    assert.equal((await search(fixtureSecond, next.id)).status, 403);
+    assert.equal((await search(fixtureAdmin, next.id)).status, 200);
 });
 
 test('manages manual check-ins with duplicate and stale-edit protection, including archived records', async context => {
@@ -135,9 +191,9 @@ test('manages manual check-ins with duplicate and stale-edit protection, includi
 test('manages staff without losing history or reactivating removed staff on import', async context => {
     const request = await startApp(context);
     const admin = adminRequest(request);
-    const { event } = await (await request('/api/event')).json();
+    const { event } = await (await request('/api/event', { token: fixtureAdmin })).json();
     const search = async query => (await (await request('/api/staff/search', {
-        method: 'POST', body: { eventId: event.id, query },
+        method: 'POST', token: fixtureAdmin, body: { eventId: event.id, query },
     })).json()).matches;
     const input = { staffName: 'Rene Sample', division: 'Training', branch: 'Main Office', position: '' };
     const response = await admin('/staff', 'POST', input);
@@ -147,7 +203,7 @@ test('manages staff without losing history or reactivating removed staff on impo
     assert.equal((await admin('/staff', 'POST', input)).status, 409);
     const [match] = await search('Rene Sample');
     assert.equal(match.division, 'Training');
-    assert.equal((await request('/api/attend', { method: 'POST', body: { eventId: event.id, staffKey: match.staffKey } })).status, 201);
+    assert.equal((await request('/api/attend', { method: 'POST', token: fixtureAdmin, body: { eventId: event.id, staffKey: match.staffKey } })).status, 201);
 
     const edited = await admin(path, 'PATCH', { ...input, division: 'Programs', revision: staff.revision });
     assert.equal(edited.status, 200);
@@ -192,16 +248,16 @@ test('accepts one attendance per person per event, preserves history, and reject
     const request = await startApp(context);
     const admin = (path, options) => request(path, { ...options, token: fixtureAdmin });
     const submit = (eventId, staffKey) => request('/api/attend', {
-        method: 'POST', body: { eventId, staffKey, staffName: 'Client-supplied name', branch: 'Client-supplied branch' },
+        method: 'POST', token: fixtureAdmin, body: { eventId, staffKey, staffName: 'Client-supplied name', branch: 'Client-supplied branch' },
     });
     const search = async (eventId, query) => (await request('/api/staff/search', {
-        method: 'POST', body: { eventId, query },
+        method: 'POST', token: fixtureAdmin, body: { eventId, query },
     })).json();
-    const { event: openEvent } = await (await request('/api/event')).json();
+    const { event: openEvent } = await (await request('/api/event', { token: fixtureAdmin })).json();
     assert.equal(openEvent.status, 'open');
 
     const employeeIdSubmission = await request('/api/attend', {
-        method: 'POST', body: { eventId: openEvent.id, employeeId: '000101' },
+        method: 'POST', token: fixtureAdmin, body: { eventId: openEvent.id, employeeId: '000101' },
     });
     assert.equal(employeeIdSubmission.status, 400);
     const invalidSelection = await submit(openEvent.id, '000101');
@@ -236,7 +292,7 @@ test('accepts one attendance per person per event, preserves history, and reject
     assert.equal((await admin(`${nextEventPath}/open`, { method: 'POST' })).status, 409);
 
     assert.equal((await admin(`${openEventPath}/close`, { method: 'POST' })).status, 200);
-    assert.deepEqual(await (await request('/api/event')).json(), { event: null });
+    assert.deepEqual(await (await request('/api/event', { token: fixtureAdmin })).json(), { event: null });
     assert.equal((await submit(openEvent.id, main.staffKey)).status, 409);
     assert.equal((await admin(`${nextEventPath}/open`, { method: 'POST' })).status, 200);
 
@@ -320,11 +376,11 @@ test('imports a name and division HR roster with stable keys independent of row 
     const upload = (path, csv, revision) => request(`/api/admin/staff/${path}`, {
         method: 'POST', token: fixtureAdmin, body: { csv, revision },
     });
-    const { event } = await (await request('/api/event')).json();
+    const { event } = await (await request('/api/event', { token: fixtureAdmin })).json();
     const search = () => request('/api/staff/search', {
-        method: 'POST', body: { eventId: event.id, query: 'Jordan Solis' },
+        method: 'POST', token: fixtureAdmin, body: { eventId: event.id, query: 'Jordan Solis' },
     });
-    const submit = staffKey => request('/api/attend', { method: 'POST', body: { eventId: event.id, staffKey } });
+    const submit = staffKey => request('/api/attend', { method: 'POST', token: fixtureAdmin, body: { eventId: event.id, staffKey } });
 
     const firstCsv = '\uFEFF\r\n,,,\r\nNO.,Last Name,First Name,DIVISION\r\n1,Solis,Jordan,Finance\r\n2,Solis,Jordan,Operations\r\n';
     const initialPreview = await upload('preview', firstCsv);
