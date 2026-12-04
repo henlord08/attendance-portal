@@ -350,6 +350,31 @@ button, input { font: inherit; }
 .secondary-button { align-self: flex-start; margin-top: 1.25rem; color: #304798; background: #edf3ff; }
 .secondary-button:hover { background: #e4ecfc; }
 
+.check-in-confirmation {
+  width: min(100% - 2rem, 27rem);
+  max-height: calc(100% - 2rem);
+  padding: clamp(1.15rem, 4vw, 1.65rem);
+  border: 1px solid #d2ddf2;
+  border-radius: 1.25rem;
+  background: #fff;
+  color: #192344;
+  box-shadow: 0 22px 60px #12244857;
+}
+
+.check-in-confirmation::backdrop { background: #1723458f; }
+.check-in-confirmation h2 { margin: 0; font-size: 1.4rem; letter-spacing: -.035em; }
+.confirmation-attendee {
+  margin: 1rem 0;
+  padding: .85rem .95rem;
+  border: 1px solid #d2ddf2;
+  border-radius: .8rem;
+  background: #f4f7fe;
+  overflow-wrap: anywhere;
+}
+.confirmation-attendee p { margin: .3rem 0 0; color: #53617c; line-height: 1.4; }
+.confirmation-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+.confirmation-actions button { justify-content: center; margin: 0; }
+
 .feedback {
   display: grid;
   gap: 0.3rem;

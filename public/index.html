@@ -73,6 +73,18 @@
 
     <footer class="site-footer">All check-in times are shown in Philippine time.</footer>
   </div>
+  <dialog class="check-in-confirmation" id="confirm-check-in" aria-labelledby="confirmation-title" aria-describedby="confirmation-person confirmation-details confirmation-event">
+    <h2 id="confirmation-title">Confirm check-in?</h2>
+    <div class="confirmation-attendee">
+      <strong id="confirmation-person"></strong>
+      <p id="confirmation-details" hidden></p>
+      <p id="confirmation-event"></p>
+    </div>
+    <div class="confirmation-actions">
+      <button class="secondary-button" type="button" id="cancel-check-in" autofocus>No</button>
+      <button class="primary-button" type="button" id="approve-check-in">Yes</button>
+    </div>
+  </dialog>
   <noscript><p class="noscript">Enable JavaScript to check in to an event.</p></noscript>
 </body>
 </html>
