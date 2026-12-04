@@ -1,3 +1,4 @@
+const byId = id => document.getElementById(id);
 const elements = {
   eventName: document.getElementById('event-name'),
   eventDescription: document.getElementById('event-description'),
@@ -17,6 +18,11 @@ const elements = {
   selectedName: document.getElementById('selected-name'),
   selectedDetails: document.getElementById('selected-details'),
   changeSelection: document.getElementById('change-selection'),
+  operatorForm: byId('operator-form'),
+  operatorEmail: byId('operator-email'),
+  operatorPassword: byId('operator-password'),
+  operatorSession: byId('operator-session'),
+  verifyEmail: byId('verify-operator-email'),
   submit: document.getElementById('submit-button'),
   feedback: document.getElementById('check-in-feedback'),
   refresh: document.getElementById('refresh-button'),
@@ -37,9 +43,29 @@ let currentEvent = null;
 let selectedStaff = null;
 let searchTimer;
 let searchController;
+let firebaseAuth;
+let auth;
+let authReady = false;
+let operator = null;
+let demo = false;
+let eventVersion = 0;
+const demoSessionKey = 'bansalancoop-check-in-demo';
 
-async function requestJson(path, options) {
-  const response = await fetch(path, {cache: 'no-store', ...options});
+async function requestJson(path, options = {}, freshToken = false) {
+  const headers = new Headers(options.headers);
+  if (path !== '/api/config') {
+    let token;
+    try {
+      token = demo ? 'attendance-demo-admin' : await operator?.getIdToken(freshToken);
+    } catch (error) {
+      if (['auth/user-token-expired', 'auth/user-disabled', 'auth/invalid-user-token'].includes(error.code)) {
+        error.code = 'AUTH_REQUIRED';
+      }
+      throw error;
+    }
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+  }
+  const response = await fetch(path, {cache: 'no-store', ...options, headers});
   const data = await response.json();
   if (!response.ok) {
     const error = new Error(data.message || 'The request did not complete. Please try again.');
@@ -73,7 +99,10 @@ function renderEvent(state, event = null) {
   currentEvent = event;
   elements.eventStatus.dataset.state = state;
   elements.form.hidden = state !== 'open';
-  elements.refresh.hidden = state === 'open' || state === 'loading';
+  elements.operatorForm.hidden = state !== 'locked' || !authReady;
+  elements.verifyEmail.hidden = state !== 'verify';
+  elements.refresh.hidden = ['open', 'loading', 'locked'].includes(state);
+  byId('check-in-title').textContent = operator ? 'Staff check-in' : 'Operator sign-in';
 
   const date = formatTime(event?.startAt, manilaDate);
   elements.eventDate.textContent = date;
@@ -84,8 +113,11 @@ function renderEvent(state, event = null) {
 
   const copy = {
     loading: ['Checking event status', 'Event attendance', 'Checking for a BansalanCoop event.', 'Getting the latest event details.'],
-    open: ['Check-in open', event?.name, '', 'Find your name to record your attendance for this event.'],
+    locked: ['Operator access', 'Event attendance', 'Assigned operators record attendance at the event.', 'Use your assigned check-in account.'],
+    open: ['Check-in open', event?.name, '', 'Find the attendee and record their check-in.'],
     closed: ['Check-in closed', 'No event is open', 'The event organizer will open check-in when the next event begins.', 'Refresh this page when your organizer announces that check-in is open.'],
+    unassigned: ['Access required', 'Event attendance', 'An administrator assigns check-in operators to each event.', 'Ask the event administrator to assign this account, then select Refresh event.'],
+    verify: ['Email verification required', 'Event attendance', 'Verify your email before recording attendance.', 'Open the verification email, then return here and select Refresh event.'],
     error: ['Connection issue', 'Event unavailable', 'We could not load the current event.', 'Check your connection, then refresh the event details.'],
   };
   const [status, title, description, instruction] = copy[state];
@@ -96,16 +128,138 @@ function renderEvent(state, event = null) {
   elements.checkInDescription.textContent = instruction;
 }
 
-async function loadEvent() {
+async function accessError(error) {
+  if (error.code === 'AUTH_REQUIRED') {
+    await endOperatorSession();
+    showFeedback('info', 'Sign in again', 'Your operator session has expired.');
+    return true;
+  }
+  if (error.code === 'OPERATOR_REQUIRED' || error.code === 'EMAIL_VERIFICATION_REQUIRED') {
+    resetSelection();
+    clearFeedback();
+    renderEvent(error.code === 'OPERATOR_REQUIRED' ? 'unassigned' : 'verify');
+    return true;
+  }
+  return false;
+}
+
+async function loadEvent(freshToken = false) {
+  const version = ++eventVersion;
   resetSelection();
+  if (!operator) {
+    renderEvent('locked');
+    return;
+  }
   renderEvent('loading');
   try {
-    const {event} = await requestJson('/api/event');
+    const {event} = await requestJson('/api/event', {}, freshToken);
+    if (version !== eventVersion) return;
     renderEvent(event ? 'open' : 'closed', event);
+  } catch (error) {
+    if (version !== eventVersion) return;
+    if (!(await accessError(error))) renderEvent('error');
+  }
+}
+
+function setOperator(user) {
+  operator = user;
+  elements.operatorSession.hidden = !user;
+  byId('operator-account').textContent = user?.email || '';
+  elements.operatorPassword.value = '';
+  clearFeedback();
+  void loadEvent();
+}
+
+async function endOperatorSession() {
+  setOperator(null);
+  if (demo) sessionStorage.removeItem(demoSessionKey);
+  else if (auth.currentUser) await firebaseAuth.signOut(auth);
+}
+
+async function prepareOperator() {
+  try {
+    const config = await requestJson('/api/config');
+    demo = config.demo;
+    if (demo) {
+      byId('operator-password-group').hidden = true;
+      elements.operatorPassword.required = false;
+      elements.operatorEmail.hidden = true;
+      elements.operatorEmail.required = false;
+      elements.operatorForm.querySelector('label[for="operator-email"]').hidden = true;
+      byId('reset-operator-password').hidden = true;
+      byId('sign-in-operator').textContent = 'Open demo check-in';
+      authReady = true;
+      setOperator(sessionStorage.getItem(demoSessionKey) ? { email: 'Demo operator' } : null);
+      return;
+    }
+    if (!config.firebase) throw new Error('Operator sign-in is unavailable.');
+    const sdk = 'https://www.gstatic.com/firebasejs/13.4.0';
+    const [firebaseApp, authModule] = await Promise.all([
+      import(`${sdk}/firebase-app.js`), import(`${sdk}/firebase-auth.js`),
+    ]);
+    firebaseAuth = authModule;
+    auth = firebaseAuth.getAuth(firebaseApp.initializeApp(config.firebase, 'event-check-in'));
+    await firebaseAuth.setPersistence(auth, firebaseAuth.browserSessionPersistence);
+    authReady = true;
+    firebaseAuth.onAuthStateChanged(auth, user => setOperator(user));
   } catch {
     renderEvent('error');
   }
 }
+
+elements.operatorForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  clearFeedback();
+  const button = byId('sign-in-operator');
+  button.disabled = true;
+  try {
+    if (demo) {
+      sessionStorage.setItem(demoSessionKey, '1');
+      setOperator({ email: 'Demo operator' });
+    } else {
+      await firebaseAuth.signInWithEmailAndPassword(auth, elements.operatorEmail.value.trim(), elements.operatorPassword.value);
+    }
+  } catch (error) {
+    const message = error.code === 'auth/too-many-requests' ? 'Wait a moment and try again.' : 'Check the email address and password for your operator account.';
+    showFeedback('error', 'Sign-in failed', message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+byId('reset-operator-password').addEventListener('click', async event => {
+  if (!elements.operatorEmail.reportValidity()) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await firebaseAuth.sendPasswordResetEmail(auth, elements.operatorEmail.value.trim());
+    showFeedback('info', 'Check your email', 'If your account is registered, Firebase will send a password setup link.');
+  } catch (error) {
+    if (error.code === 'auth/user-not-found') {
+      showFeedback('info', 'Check your email', 'If your account is registered, Firebase will send a password setup link.');
+    } else {
+      showFeedback('error', 'Could not send the link', 'Check your connection or try again in a moment.');
+    }
+  } finally {
+    button.disabled = false;
+  }
+});
+
+elements.verifyEmail.addEventListener('click', async () => {
+  elements.verifyEmail.disabled = true;
+  try {
+    await firebaseAuth.sendEmailVerification(operator);
+    showFeedback('info', 'Verification email sent', 'Open it, then select Refresh event here.');
+  } catch {
+    showFeedback('error', 'Could not send verification email', 'Check your connection or try again in a moment.');
+  } finally {
+    elements.verifyEmail.disabled = false;
+  }
+});
+
+byId('sign-out-operator').addEventListener('click', () => {
+  endOperatorSession().catch(() => showFeedback('error', 'Sign-out did not finish', 'Try signing out again.'));
+});
 
 function personDetails(person) {
   return [...new Set([person.division, person.branch, person.position].filter(Boolean))].join(' · ');
@@ -124,7 +278,7 @@ function resetSelection(clearName = true) {
   if (clearName) elements.input.value = '';
   elements.selectedPerson.hidden = true;
   elements.searchStatus.hidden = false;
-  elements.searchStatus.textContent = 'Enter at least two letters, then choose your name.';
+  elements.searchStatus.textContent = 'Enter at least two letters, then select the attendee.';
   elements.submit.disabled = true;
 }
 
@@ -162,7 +316,7 @@ function renderMatches(matches) {
   elements.matches.replaceChildren(...options);
   elements.matches.hidden = !options.length;
   elements.searchStatus.textContent = options.length
-    ? 'Choose your name from the results. Keep typing to narrow the list.'
+    ? 'Select the attendee. Keep typing to narrow the list.'
     : 'No names found. Try a different spelling or search by last name.';
 }
 
@@ -187,6 +341,7 @@ function queueSearch() {
       if (!controller.signal.aborted) renderMatches(matches);
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (await accessError(error)) return;
       if (error.code === 'EVENT_CLOSED' || error.code === 'EVENT_CHANGED') {
         await loadEvent();
         showFeedback('info', 'Check-in status changed', 'Review the event shown on this page before trying again.');
@@ -207,6 +362,8 @@ elements.form.addEventListener('submit', async (event) => {
   elements.input.readOnly = true;
   elements.form.setAttribute('aria-busy', 'true');
   const originalLabel = [...elements.submit.childNodes];
+  const session = operator;
+  const person = selectedStaff;
   elements.submit.textContent = 'Recording attendance…';
 
   try {
@@ -215,28 +372,30 @@ elements.form.addEventListener('submit', async (event) => {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({eventId: currentEvent.id, staffKey: selectedStaff.staffKey}),
     });
-    const staff = [result.staffName, personDetails(result) || personDetails(selectedStaff)].filter(Boolean).join(' · ');
+    if (session !== operator) return;
+    const staff = [result.staffName, personDetails(result) || personDetails(person)].filter(Boolean).join(' · ');
     const time = formatTime(result.timestamp);
     const detail = [staff, time].filter(Boolean).join(' · ');
     if (result.status === 'already_recorded') {
-      showFeedback('info', 'You’re already checked in', detail);
+      showFeedback('info', 'Already checked in', detail);
     } else {
       showFeedback('success', 'Attendance recorded', detail);
     }
     resetSelection();
   } catch (error) {
+    if (session !== operator || await accessError(error)) return;
     if (error.code === 'EVENT_CLOSED' || error.code === 'EVENT_CHANGED') {
       await loadEvent();
       showFeedback('info', 'Check-in status changed', 'Review the event shown on this page before trying again.');
     } else if (['STAFF_NOT_FOUND', 'INVALID_INPUT', 'INVALID_SELECTION'].includes(error.code)) {
       resetSelection(false);
       queueSearch();
-      showFeedback('error', 'Choose your name again', 'Your selection expired or the roster was updated.');
+      showFeedback('error', 'Select the attendee again', 'The selection expired or the roster was updated.');
       elements.input.focus();
     } else if (error.code === 'STAFF_CONFLICT') {
       showFeedback('error', 'Employee record needs review', 'Ask the event organizer to verify your employee record.');
     } else {
-      showFeedback('error', 'We couldn’t confirm your check-in', 'Check your connection and try again.');
+      showFeedback('error', 'We couldn’t confirm this check-in', 'Check your connection and try again.');
     }
   } finally {
     elements.submit.replaceChildren(...originalLabel);
@@ -274,7 +433,8 @@ elements.changeSelection.addEventListener('click', () => {
 });
 elements.refresh.addEventListener('click', () => {
   clearFeedback();
-  loadEvent();
+  if (authReady) loadEvent(true);
+  else prepareOperator();
 });
 
-loadEvent();
+prepareOperator();

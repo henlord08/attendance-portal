@@ -67,28 +67,28 @@ function readRevision(input) {
 
 function staffSelection(secret) {
     const key = secret ? createHash('sha256').update(secret).digest() : randomBytes(32);
-    const eventData = (eventId) => Buffer.from('attendance-selection:' + eventId);
+    const eventData = (eventId, uid) => Buffer.from(JSON.stringify([eventId, uid]));
 
-    function create(eventId, employeeId) {
+    function create(eventId, uid, employeeId) {
         const iv = randomBytes(12);
         const cipher = createCipheriv('aes-256-gcm', key, iv);
-        cipher.setAAD(eventData(eventId));
+        cipher.setAAD(eventData(eventId, uid));
         const encrypted = Buffer.concat([cipher.update(employeeId, 'utf8'), cipher.final()]);
         return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
     }
 
-    function read(eventId, staffKey) {
+    function read(eventId, uid, staffKey) {
         try {
             if (typeof staffKey !== 'string' || !/^[A-Za-z0-9_-]{39,160}$/.test(staffKey)) throw new Error();
             const value = Buffer.from(staffKey, 'base64url');
             const decipher = createDecipheriv('aes-256-gcm', key, value.subarray(0, 12));
-            decipher.setAAD(eventData(eventId));
+            decipher.setAAD(eventData(eventId, uid));
             decipher.setAuthTag(value.subarray(12, 28));
             const employeeId = Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
             if (!EMPLOYEE_ID.test(employeeId)) throw new Error();
             return employeeId;
         } catch {
-            throw new AppError(400, 'INVALID_SELECTION', 'Choose your name from the current search results and try again.');
+            throw new AppError(400, 'INVALID_SELECTION', 'Select the attendee from the current search results and try again.');
         }
     }
 
@@ -99,7 +99,7 @@ function validPublicEventId(eventId) {
     return typeof eventId === 'string' && EVENT_ID.test(eventId) && eventId !== 'legacy';
 }
 
-function createApp({ store, verifyToken, firebaseConfig = null, demo = false, selectionSecret }) {
+function createApp({ store, verifyToken, findOrCreateOperator, firebaseConfig = null, demo = false, selectionSecret }) {
     const app = express();
     const selections = staffSelection(selectionSecret);
     app.disable('x-powered-by');
@@ -111,20 +111,37 @@ function createApp({ store, verifyToken, firebaseConfig = null, demo = false, se
     });
     app.use('/api', express.json({ limit: '220kb' }));
 
+    async function authenticate(req, res, next) {
+        const token = /^Bearer (\S+)$/i.exec(req.get('Authorization') || '')?.[1];
+        if (!token) throw new AppError(401, 'AUTH_REQUIRED', 'Sign in to continue.');
+        if (demo && token === 'attendance-demo-admin') {
+            req.identity = { uid: 'local-demo', admin: true, name: 'Demo administrator', email: 'demo@example.invalid' };
+        } else {
+            try {
+                req.identity = await verifyToken(token);
+            } catch {
+                throw new AppError(401, 'AUTH_REQUIRED', 'Your session is invalid or has expired. Sign in again.');
+            }
+        }
+        if (!req.identity?.uid) throw new AppError(401, 'AUTH_REQUIRED', 'Sign in to continue.');
+        next();
+    }
+
     app.get('/api/config', (req, res) => res.json({ firebase: firebaseConfig, demo }));
-    app.get('/api/event', async (req, res) => {
+    app.get('/api/event', authenticate, async (req, res) => {
         const event = await store.getActiveEvent();
+        if (event) await store.authorizeOperator(event.id, req.identity);
         res.json({ event });
     });
-    app.post('/api/staff/search', async (req, res) => {
+    app.post('/api/staff/search', authenticate, async (req, res) => {
         const { eventId, query } = req.body || {};
         const name = textInput(query, 100);
         if (!validPublicEventId(eventId) || !name || name.length < 2) {
-            throw new AppError(400, 'INVALID_INPUT', 'Enter at least two letters of your name for the current event.');
+            throw new AppError(400, 'INVALID_INPUT', 'Enter at least two letters of the attendee’s name.');
         }
-        const staff = await store.searchStaff(eventId, name);
+        const staff = await store.searchStaff(eventId, name, req.identity);
         const matches = staff.slice(0, 8).map((record) => ({
-            staffKey: selections.create(eventId, record.sourceEmployeeId || record.employeeId),
+            staffKey: selections.create(eventId, req.identity.uid, record.sourceEmployeeId || record.employeeId),
             staffName: record.staffName,
             division: record.division || '',
             branch: record.branch || '',
@@ -132,13 +149,13 @@ function createApp({ store, verifyToken, firebaseConfig = null, demo = false, se
         }));
         res.json({ matches });
     });
-    app.post('/api/attend', async (req, res) => {
+    app.post('/api/attend', authenticate, async (req, res) => {
         const { eventId, staffKey } = req.body || {};
         if (!validPublicEventId(eventId)) {
-            throw new AppError(400, 'INVALID_INPUT', 'Open the current event and choose your name.');
+            throw new AppError(400, 'INVALID_INPUT', 'Open the current event and select an attendee.');
         }
-        const employeeId = selections.read(eventId, staffKey);
-        const record = await store.checkIn(eventId, employeeId);
+        const employeeId = selections.read(eventId, req.identity.uid, staffKey);
+        const record = await store.checkIn(eventId, employeeId, req.identity);
         const { status, timestamp, staffName, division = '', branch = '', position = '', eventName } = record;
         res.status(status === 'recorded' ? 201 : 200).json({
             status, timestamp, staffName, division, branch, position, eventName
@@ -147,25 +164,11 @@ function createApp({ store, verifyToken, firebaseConfig = null, demo = false, se
 
     const adminRoutes = express.Router();
     app.use('/api/admin', adminRoutes);
-    adminRoutes.use(async (req, res, next) => {
-        const token = /^Bearer (\S+)$/i.exec(req.get('Authorization') || '')?.[1];
-        if (!token) throw new AppError(401, 'AUTH_REQUIRED', 'Sign in to continue.');
-
-        let identity;
-        if (demo && token === 'attendance-demo-admin') {
-            identity = { uid: 'local-demo', admin: true, name: 'Demo administrator', email: 'demo@example.invalid' };
-        } else {
-            try {
-                identity = await verifyToken(token);
-            } catch {
-                throw new AppError(401, 'AUTH_REQUIRED', 'Your session is invalid or has expired. Sign in again.');
-            }
-        }
-
-        if (!identity?.uid || identity.admin !== true) {
+    adminRoutes.use(authenticate, (req, res, next) => {
+        if (req.identity.admin !== true) {
             throw new AppError(403, 'ADMIN_REQUIRED', 'This account does not have attendance administrator access.');
         }
-        req.admin = identity;
+        req.admin = req.identity;
         next();
     });
 
@@ -193,6 +196,30 @@ function createApp({ store, verifyToken, firebaseConfig = null, demo = false, se
     adminRoutes.post('/events', async (req, res) => {
         const event = await store.createEvent(parseEvent(req.body), req.admin.uid);
         res.status(201).json({ event });
+    });
+    adminRoutes.get('/events/:id/operators', async (req, res) => {
+        res.json(await store.listOperators(req.params.id));
+    });
+    adminRoutes.post('/events/:id/operators', async (req, res) => {
+        const email = textInput(req.body?.email, 254)?.toLowerCase();
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            throw new AppError(400, 'INVALID_INPUT', 'Enter the operator’s email address.');
+        }
+        const { editable } = await store.listOperators(req.params.id);
+        if (!editable) throw new AppError(409, 'EVENT_STATE', 'Archived operator assignments are read-only.');
+        const user = demo ? { uid: createHash('sha256').update(email).digest('hex'), email } : await findOrCreateOperator(email);
+        if (user.disabled) throw new AppError(409, 'OPERATOR_DISABLED', 'This Firebase account is disabled.');
+        if (user.customClaims?.admin === true) {
+            throw new AppError(409, 'OPERATOR_ALREADY_ADMIN', 'This administrator already has check-in access.');
+        }
+        const operator = await store.changeOperator(req.params.id, { uid: user.uid, email: user.email }, 'assign', req.admin.uid);
+        res.status(201).json({ operator });
+    });
+    adminRoutes.delete('/events/:id/operators/:operatorId', async (req, res) => {
+        const uid = req.params.operatorId;
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new AppError(400, 'INVALID_INPUT', 'Select an assigned operator.');
+        await store.changeOperator(req.params.id, { uid }, 'revoke', req.admin.uid);
+        res.status(204).end();
     });
     for (const action of ['open', 'close']) {
         adminRoutes.post('/events/:id/' + action, async (req, res) => {
@@ -299,9 +326,24 @@ function productionApp() {
     const { createFirestoreStore } = require('./lib/firestore-store');
 
     const firebase = initializeFirebase();
+    const auth = getAuth(firebase);
     return createApp({
         store: createFirestoreStore(getFirestore(firebase)),
-        verifyToken: (token) => getAuth(firebase).verifyIdToken(token, true),
+        verifyToken: (token) => auth.verifyIdToken(token, true),
+        findOrCreateOperator: async (email) => {
+            try {
+                return await auth.getUserByEmail(email);
+            } catch (error) {
+                if (error.code !== 'auth/user-not-found') throw error;
+            }
+            try {
+                return await auth.createUser({ email, password: randomBytes(32).toString('base64url') + 'aA1!' });
+            } catch (error) {
+                if (error.code === 'auth/email-already-exists') return auth.getUserByEmail(email);
+                if (error.code === 'auth/invalid-email') throw new AppError(400, 'INVALID_INPUT', 'Enter a valid email address.');
+                throw error;
+            }
+        },
         firebaseConfig: getFirebaseWebConfig(firebase),
         selectionSecret: process.env.ATTENDANCE_SELECTION_SECRET
     });

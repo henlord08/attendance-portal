@@ -49,6 +49,7 @@ let previewVersion = 0;
 let pendingAction = null;
 let staffEditor = null;
 let attendanceEditor = null;
+let operatorEditor = null;
 
 class ApiError extends Error {
     constructor(status, details) {
@@ -120,6 +121,7 @@ function clearWorkspace() {
     pendingAction = null;
     staffEditor = null;
     attendanceEditor = null;
+    operatorEditor = null;
     element('sign-in-view').hidden = false;
     element('workspace').hidden = true;
     element('session').hidden = true;
@@ -129,6 +131,7 @@ function clearWorkspace() {
     element('active-event-title').textContent = 'Loading events…';
     element('active-event-details').textContent = '';
     element('view-active-report').hidden = true;
+    element('manage-active-operators').hidden = true;
     element('close-active-event').hidden = true;
     element('roster-csv').value = '';
     element('report-search').value = '';
@@ -136,6 +139,8 @@ function clearWorkspace() {
     element('staff-status-filter').value = 'active';
     for (const id of ['event-form', 'staff-form', 'attendance-form']) element(id).reset();
     element('attendance-person').replaceChildren();
+    element('operator-list').replaceChildren();
+    element('operator-assignment-form').reset();
     element('attendance-overview').hidden = true;
     for (const id of ['event-rows', 'report-rows', 'attendance-bars', 'staff-rows', 'report-event']) {
         element(id).replaceChildren();
@@ -143,7 +148,7 @@ function clearWorkspace() {
     for (const id of ['refresh-events', 'refresh-staff']) {
         setButtonBusy(element(id), false);
     }
-    for (const id of ['event-dialog', 'confirm-dialog', 'staff-dialog', 'attendance-dialog']) {
+    for (const id of ['event-dialog', 'confirm-dialog', 'staff-dialog', 'attendance-dialog', 'operators-dialog']) {
         element(id).close();
     }
     for (const id of ['workspace-status', 'event-form-status', 'confirm-status', 'staff-form-status', 'attendance-form-status']) {
@@ -312,6 +317,7 @@ function renderEvents() {
         ? [formattedDate(current.startAt, dateDisplay), current.location].filter(Boolean).join(' · ') || 'Check-in is open.'
         : 'Open a draft event when staff are ready to check in.';
     element('view-active-report').hidden = !current;
+    element('manage-active-operators').hidden = !current;
     element('close-active-event').hidden = !current;
 
     const rows = events.map((event) => {
@@ -326,6 +332,9 @@ function renderEvents() {
             actions.append(button);
         } else {
             actions.append(actionButton('View records', () => openReport(event.id)));
+        }
+        if (event.id !== 'legacy' && event.id !== activeEventId) {
+            actions.append(actionButton('Operators', () => openOperatorEditor(event)));
         }
         row.append(
             makeCell('Event', makeName(event.name, event.location)),
@@ -389,7 +398,7 @@ function confirmEvent(event, action) {
         title: close ? 'Close this event?' : 'Open check-in?',
         details: close
             ? `Closing ${event.name} stops check-in and saves its attendance in the archive.`
-            : `Staff can check in for ${event.name} from the public attendance page.`,
+            : `Assigned operators can record check-ins for ${event.name}.`,
         label: close ? 'Close & archive' : 'Open check-in',
         destructive: close,
         action: async () => {
@@ -400,6 +409,61 @@ function confirmEvent(event, action) {
             };
         },
     });
+}
+
+function operatorPath(editor) {
+    return `/api/admin/events/${encodeURIComponent(editor.id)}/operators`;
+}
+
+async function loadOperators(editor, message = '') {
+    const { operators, editable } = await request(operatorPath(editor));
+    if (operatorEditor !== editor || !element('operators-dialog').open) return;
+    element('operator-assignment-form').hidden = !editable;
+    element('operators-help').hidden = !editable;
+    const rows = operators.map((operator) => {
+        const row = document.createElement('li');
+        const email = document.createElement('span');
+        email.textContent = operator.email;
+        row.append(email);
+        if (editable) {
+            const revoke = actionButton('Revoke access', () => revokeOperator(editor, operator, revoke));
+            revoke.setAttribute('aria-label', `Revoke access for ${operator.email}`);
+            row.append(revoke);
+        }
+        return row;
+    });
+    element('operator-list').replaceChildren(...rows);
+    setNotice('operators-status', message || (rows.length ? '' : 'There are no assigned operators.'), message ? 'success' : 'info');
+}
+
+async function openOperatorEditor(event) {
+    const editor = { id: event.id };
+    operatorEditor = editor;
+    element('operators-event').textContent = event.name;
+    element('operator-assignment-form').reset();
+    element('operator-assignment-form').hidden = true;
+    element('operators-help').hidden = true;
+    element('operator-list').replaceChildren();
+    setNotice('operators-status', 'Loading operators…');
+    element('operators-dialog').showModal();
+    try {
+        await loadOperators(editor);
+    } catch (error) {
+        if (operatorEditor === editor) showFailure('operators-status', error);
+    }
+}
+
+async function revokeOperator(editor, operator, button) {
+    setButtonBusy(button, true, 'Revoking…');
+    try {
+        await request(`${operatorPath(editor)}/${encodeURIComponent(operator.uid)}`, { method: 'DELETE' });
+        await loadOperators(editor, 'Operator access revoked.');
+        if (operatorEditor === editor) element('assignment-email').focus();
+    } catch (error) {
+        if (operatorEditor === editor) showFailure('operators-status', error);
+    } finally {
+        setButtonBusy(button, false);
+    }
 }
 
 function searchText(value) {
@@ -492,7 +556,9 @@ function renderReport() {
             makeCell('Staff name', makeName(record.staffName)),
             makeCell('Division', record.division || '—'),
             makeCell('Branch', record.branch || '—'),
-            makeCell('Check-in time', formattedDate(record.timestamp, timestampDisplay)),
+            makeCell('Check-in time', record.checkedInByEmail
+                ? makeName(formattedDate(record.timestamp, timestampDisplay), record.checkedInByEmail)
+                : formattedDate(record.timestamp, timestampDisplay)),
             makeCell('Actions', recordActions(record.staffName, () => openAttendanceEditor(record),
                 'Delete', () => confirmAttendanceDelete(record))),
         );
@@ -894,6 +960,31 @@ element('staff-dialog').addEventListener('close', (event) => {
 });
 element('attendance-dialog').addEventListener('close', (event) => {
     if (!event.currentTarget.open) attendanceEditor = null;
+});
+element('operators-dialog').addEventListener('close', (event) => {
+    if (!event.currentTarget.open) operatorEditor = null;
+});
+element('manage-active-operators').addEventListener('click', () => {
+    const event = events.find(({ id }) => id === activeEventId);
+    if (event) openOperatorEditor(event);
+});
+element('operator-assignment-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const editor = operatorEditor;
+    if (!editor) return;
+    const button = element('assign-operator');
+    setButtonBusy(button, true, 'Assigning…');
+    setDialogBusy(element('operators-dialog'), true);
+    try {
+        await request(operatorPath(editor), { method: 'POST', body: { email: element('assignment-email').value } });
+        element('assignment-email').value = '';
+        await loadOperators(editor, 'Operator assigned to this event.');
+    } catch (error) {
+        if (operatorEditor === editor) showFailure('operators-status', error);
+    } finally {
+        setButtonBusy(button, false);
+        setDialogBusy(element('operators-dialog'), false);
+    }
 });
 element('add-staff').addEventListener('click', () => openStaffEditor());
 element('staff-form').addEventListener('submit', (event) => {
