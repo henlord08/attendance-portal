@@ -23,6 +23,7 @@ const elements = {
   operatorPassword: byId('operator-password'),
   operatorSession: byId('operator-session'),
   verifyEmail: byId('verify-operator-email'),
+  confirmation: byId('confirm-check-in'),
   submit: document.getElementById('submit-button'),
   feedback: document.getElementById('check-in-feedback'),
   refresh: document.getElementById('refresh-button'),
@@ -273,6 +274,7 @@ function clearMatches() {
 }
 
 function resetSelection(clearName = true) {
+  if (elements.confirmation.open) elements.confirmation.close();
   clearMatches();
   selectedStaff = null;
   if (clearName) elements.input.value = '';
@@ -352,10 +354,27 @@ function queueSearch() {
   }, 250);
 }
 
-elements.form.addEventListener('submit', async (event) => {
+elements.form.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (!currentEvent || !selectedStaff || elements.submit.disabled) return;
+  if (!operator || !currentEvent || !selectedStaff || elements.submit.disabled || elements.confirmation.open) return;
 
+  const details = byId('confirmation-details');
+  byId('confirmation-person').textContent = selectedStaff.staffName;
+  details.textContent = personDetails(selectedStaff);
+  details.hidden = !details.textContent;
+  byId('confirmation-event').textContent = currentEvent.name;
+  elements.confirmation.showModal();
+});
+
+byId('cancel-check-in').addEventListener('click', () => elements.confirmation.close());
+byId('approve-check-in').addEventListener('click', () => {
+  if (!elements.confirmation.open) return;
+  elements.confirmation.close();
+  if (!operator || !currentEvent || !selectedStaff || elements.submit.disabled) return;
+  void recordCheckIn(currentEvent.id, selectedStaff);
+});
+
+async function recordCheckIn(eventId, person) {
   clearFeedback();
   elements.submit.disabled = true;
   elements.changeSelection.disabled = true;
@@ -363,14 +382,13 @@ elements.form.addEventListener('submit', async (event) => {
   elements.form.setAttribute('aria-busy', 'true');
   const originalLabel = [...elements.submit.childNodes];
   const session = operator;
-  const person = selectedStaff;
   elements.submit.textContent = 'Recording attendance…';
 
   try {
     const result = await requestJson('/api/attend', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({eventId: currentEvent.id, staffKey: selectedStaff.staffKey}),
+      body: JSON.stringify({eventId, staffKey: person.staffKey}),
     });
     if (session !== operator) return;
     const staff = [result.staffName, personDetails(result) || personDetails(person)].filter(Boolean).join(' · ');
@@ -404,7 +422,7 @@ elements.form.addEventListener('submit', async (event) => {
     elements.input.readOnly = false;
     elements.form.removeAttribute('aria-busy');
   }
-});
+}
 
 elements.input.addEventListener('input', queueSearch);
 elements.input.addEventListener('keydown', (event) => {
